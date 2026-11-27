@@ -15,33 +15,59 @@
  */
 package io.github.cribrodev;
 
+import java.io.BufferedReader;
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.UncheckedIOException;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 /**
- * The text of the working tree's sources, read at most once per file.
+ * The text of the working tree's sources, read as UTF-8 and kept, so each file is read on its
+ * first lookup only.
  *
  * <p>The report quotes a line beside its counters, so that the reader sees the code to test without
  * opening the file, and reads the same text to decide whether the line carries an ignore marker.
+ * Whether a line holds code is decided from its {@link #lenient} text. The build and the PIT
+ * process both read the text through this class, so the class depends on nothing but the JDK.
  */
 public final class SourceLines {
 
   private final File repositoryRoot;
 
-  private final Map<String, List<String>> byPath = new HashMap<>();
+  private final Map<String, Text> byPath = new HashMap<>();
+
+  /** The lines of one file, and whether every byte of it decoded as UTF-8. */
+  private static final class Text {
+    static final Text NONE = new Text(List.of(), false);
+
+    final List<String> lines;
+    final boolean decoded;
+
+    Text(List<String> lines, boolean decoded) {
+      this.lines = lines;
+      this.decoded = decoded;
+    }
+
+    String line(int number) {
+      return number >= 1 && number <= lines.size() ? lines.get(number - 1) : "";
+    }
+  }
 
   private SourceLines(File repositoryRoot) {
     this.repositoryRoot = repositoryRoot;
   }
 
   /** Returns the text of the files under the given repository, each read as it is asked for. */
-  static SourceLines under(File repositoryRoot) {
+  public static SourceLines under(File repositoryRoot) {
     return new SourceLines(repositoryRoot);
   }
 
@@ -56,15 +82,48 @@ public final class SourceLines {
    * @param number 1-based line number, as JaCoCo numbers lines
    */
   String get(String path, int number) {
-    List<String> lines = byPath.computeIfAbsent(path, this::read);
-    return number >= 1 && number <= lines.size() ? lines.get(number - 1) : "";
+    Text text = text(path);
+    return text.decoded ? text.line(number) : "";
   }
 
-  private List<String> read(String path) {
+  /**
+   * Returns one line with each byte sequence that is not UTF-8 replaced by {@code U+FFFD}, or an
+   * empty string where the file cannot be read or has no such line.
+   *
+   * <p>A file in another charset that encodes each ASCII character as its single ASCII byte, such
+   * as ISO-8859-1 or windows-1252, keeps its ASCII characters this way, which is all a reader of
+   * braces, separators, and keywords needs. A UTF-16 file does not.
+   *
+   * @param path repository-relative path, as a git diff spells it
+   * @param number 1-based line number
+   */
+  public String lenient(String path, int number) {
+    return text(path).line(number);
+  }
+
+  private Text text(String path) {
+    return byPath.computeIfAbsent(path, this::read);
+  }
+
+  private Text read(String path) {
+    Path file;
     try {
-      return Files.readAllLines(repositoryRoot.toPath().resolve(path));
-    } catch (IOException | InvalidPathException e) {
-      return List.of();
+      file = repositoryRoot.toPath().resolve(path);
+    } catch (InvalidPathException e) {
+      return Text.NONE;
+    }
+    try {
+      return new Text(Files.readAllLines(file), true);
+    } catch (CharacterCodingException e) {
+      try (BufferedReader reader =
+          new BufferedReader(
+              new InputStreamReader(Files.newInputStream(file), StandardCharsets.UTF_8))) {
+        return new Text(reader.lines().collect(Collectors.toList()), false);
+      } catch (IOException | UncheckedIOException again) {
+        return Text.NONE;
+      }
+    } catch (IOException e) {
+      return Text.NONE;
     }
   }
 

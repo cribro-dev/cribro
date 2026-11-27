@@ -307,6 +307,7 @@ public class PitestDiffMojo extends AbstractMojo {
                     : Math.max(1, Runtime.getRuntime().availableProcessors() / 2))
             .timeoutConst(timeoutConst)
             .changedLines(changedLines)
+            .repository(repository)
             .sourceEncoding(sourceEncoding(project.getProperties()));
     addTestSelection(pit, tests, excluded, surefire);
 

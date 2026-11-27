@@ -20,7 +20,11 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.cribrodev.ChangedLinesFile;
+import io.github.cribrodev.SourceLines;
+import java.io.File;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 
@@ -56,6 +60,7 @@ class ChangedLinesFilterTest {
       new ChangedLinesFilter(
           Map.of("com/x/A.java", lines(10, 11), "B.java", lines(5)),
           Map.of("com/x/A.java", "src/com/x/A.java", "B.java", "src/B.java"),
+          SourceLines.under(new File("unused")),
           Path.of("unused"));
 
   private static NavigableSet<Integer> lines(Integer... numbers) {
@@ -111,18 +116,49 @@ class ChangedLinesFilterTest {
         () -> "registered factories: " + factories);
   }
 
+  @Test
+  void theFactoryRefusesToStartWithoutTheRepository() {
+    String changedLines = System.setProperty(ChangedLinesFile.PITEST_PROPERTY, "changed-lines.txt");
+    String repository = System.clearProperty(ChangedLinesFile.REPOSITORY_PROPERTY);
+    try {
+      IllegalStateException e =
+          assertThrows(
+              IllegalStateException.class,
+              () -> new ChangedLinesFilterFactory().createInterceptor(null));
+      assertTrue(
+          e.getMessage().contains(ChangedLinesFile.REPOSITORY_PROPERTY),
+          () -> "the message must name the missing property: " + e.getMessage());
+    } finally {
+      restore(ChangedLinesFile.PITEST_PROPERTY, changedLines);
+      restore(ChangedLinesFile.REPOSITORY_PROPERTY, repository);
+    }
+  }
+
   /** Without the file, the factory would have no lines to keep, and PIT would mutate every line. */
   @Test
-  void theFactoryRefusesToStartWithoutTheChangedLinesFile() {
-    String previous = System.clearProperty(ChangedLinesFile.PITEST_PROPERTY);
+  void theFactoryRefusesToStartWithoutTheChangedLinesFile(@TempDir Path dir) {
+    String changedLines = System.clearProperty(ChangedLinesFile.PITEST_PROPERTY);
+    String repository =
+        System.setProperty(ChangedLinesFile.REPOSITORY_PROPERTY, dir.toString());
     try {
-      assertThrows(
-          IllegalStateException.class,
-          () -> new ChangedLinesFilterFactory().createInterceptor(null));
+      IllegalStateException e =
+          assertThrows(
+              IllegalStateException.class,
+              () -> new ChangedLinesFilterFactory().createInterceptor(null));
+      assertTrue(
+          e.getMessage().contains(ChangedLinesFile.PITEST_PROPERTY),
+          () -> "the message must name the missing property: " + e.getMessage());
     } finally {
-      if (previous != null) {
-        System.setProperty(ChangedLinesFile.PITEST_PROPERTY, previous);
-      }
+      restore(ChangedLinesFile.PITEST_PROPERTY, changedLines);
+      restore(ChangedLinesFile.REPOSITORY_PROPERTY, repository);
+    }
+  }
+
+  private static void restore(String property, String value) {
+    if (value == null) {
+      System.clearProperty(property);
+    } else {
+      System.setProperty(property, value);
     }
   }
 
@@ -154,6 +190,7 @@ class ChangedLinesFilterTest {
     new ChangedLinesFilter(
             Map.of("com/x/A.java", lines(10, 12, 13, 14, 15)),
             Map.of("com/x/A.java", "src/com/x/A.java"),
+            SourceLines.under(dir.toFile()),
             withBytecode)
         .writeLinesWithBytecode(
             Stream.of(
@@ -181,11 +218,107 @@ class ChangedLinesFilterTest {
   void aClassInTheDefaultPackageRecordsItsLinesUnderItsFileName(@TempDir Path dir)
       throws IOException {
     Path withBytecode = dir.resolve("changed-lines-with-bytecode.txt");
-    new ChangedLinesFilter(Map.of("B.java", lines(5)), Map.of("B.java", "src/B.java"), withBytecode)
+    new ChangedLinesFilter(
+            Map.of("B.java", lines(5)),
+            Map.of("B.java", "src/B.java"),
+            SourceLines.under(dir.toFile()),
+            withBytecode)
         .writeLinesWithBytecode(
             Stream.of(compiled("B", "B.java", method("m", Opcodes.ACC_PUBLIC, 5))));
 
     assertEquals(Map.of("B.java", lines(5)), ChangedLinesFile.read(withBytecode));
+  }
+
+  /** Writes a file under the directory and returns the directory. */
+  private static Path write(Path dir, String path, String text) throws IOException {
+    Path file = dir.resolve(path);
+    Files.createDirectories(file.getParent());
+    Files.writeString(file, text);
+    return dir;
+  }
+
+  @Test
+  void aLineOfBracesAndElseIsLeftOutUnlessItStartsAMethod(@TempDir Path dir) throws IOException {
+    write(
+        dir,
+        "lib/src/main/java/com/x/A.java",
+        """
+        package com.x;
+        class A {
+          void f(boolean b) {
+            if (b) {
+              x();
+            } else {
+              y();
+            }
+          }
+          void g() {
+          }
+        }
+        """);
+    Path withBytecode = dir.resolve("changed-lines-with-bytecode.txt");
+    new ChangedLinesFilter(
+            Map.of("com/x/A.java", lines(4, 5, 6, 7, 8, 9, 10, 11)),
+            Map.of("com/x/A.java", "lib/src/main/java/com/x/A.java"),
+            SourceLines.under(dir.toFile()),
+            withBytecode)
+        .writeLinesWithBytecode(
+            Stream.of(
+                compiled(
+                    "com/x/A",
+                    "A.java",
+                    method("f", Opcodes.ACC_PUBLIC, 4, 5, 6, 7, 9),
+                    method("g", Opcodes.ACC_PUBLIC, 11))));
+
+    assertEquals(Map.of("com/x/A.java", lines(4, 5, 7, 11)), ChangedLinesFile.read(withBytecode));
+  }
+
+  @Test
+  void aBraceLineOfAFileThatIsNotUtf8IsLeftOut(@TempDir Path dir) throws IOException {
+    Path file = dir.resolve("src/com/x/A.java");
+    Files.createDirectories(file.getParent());
+    Files.write(
+        file,
+        ("// \u00a9 2020 Acme\n"
+                + "package com.x;\n"
+                + "class A {\n"
+                + "  void f(boolean b) {\n"
+                + "    if (b) {\n"
+                + "      x();\n"
+                + "    }\n"
+                + "  }\n"
+                + "}\n")
+            .getBytes(StandardCharsets.ISO_8859_1));
+    Path withBytecode = dir.resolve("changed-lines-with-bytecode.txt");
+    new ChangedLinesFilter(
+            Map.of("com/x/A.java", lines(5, 6, 7)),
+            Map.of("com/x/A.java", "src/com/x/A.java"),
+            SourceLines.under(dir.toFile()),
+            withBytecode)
+        .writeLinesWithBytecode(
+            Stream.of(compiled("com/x/A", "A.java", method("f", Opcodes.ACC_PUBLIC, 5, 6, 7))));
+
+    assertEquals(Map.of("com/x/A.java", lines(5, 6)), ChangedLinesFile.read(withBytecode));
+  }
+
+  /**
+   * The directory {@code other} holds a file of the same name and package whose line 4 holds code,
+   * so reading it would keep line 4.
+   */
+  @Test
+  void theTextIsReadFromTheFileTheChangedLinesFileNames(@TempDir Path dir) throws IOException {
+    write(dir, "other/src/main/kotlin/A.kt", "package com.x\nfun f() {\n  x()\n  y()\n");
+    write(dir, "lib/src/main/kotlin/A.kt", "package com.x\nfun f() {\n  x()\n}\n");
+    Path withBytecode = dir.resolve("changed-lines-with-bytecode.txt");
+    new ChangedLinesFilter(
+            Map.of("com/x/A.kt", lines(3, 4)),
+            Map.of("com/x/A.kt", "lib/src/main/kotlin/A.kt"),
+            SourceLines.under(dir.toFile()),
+            withBytecode)
+        .writeLinesWithBytecode(
+            Stream.of(compiled("com/x/AKt", "A.kt", method("f", Opcodes.ACC_PUBLIC, 3, 4))));
+
+    assertEquals(Map.of("com/x/A.kt", lines(3)), ChangedLinesFile.read(withBytecode));
   }
 
   @Test
@@ -195,6 +328,7 @@ class ChangedLinesFilterTest {
     new ChangedLinesFilter(
             Map.of("com/x/A.java", lines(3)),
             Map.of("com/x/A.java", "src/com/x/A.java"),
+            SourceLines.under(dir.toFile()),
             withBytecode)
         .writeLinesWithBytecode(
             Stream.of(compiled("com/x/A", "A.java", method("m", Opcodes.ACC_PUBLIC, 4))));
