@@ -71,7 +71,16 @@ survives marks a changed line whose behavior no test asserts. For each live muta
 - you cannot tell: report it as unresolved.
 
 The report opens with the number of mutants and of the changed lines with bytecode that carry one, such as `8 mutants
-on 7 of 24 changed lines`. Mutation testing checks nothing on the other changed lines, whatever their coverage.
+on 7 of 24 changed lines`. Mutation testing checks nothing on the other changed lines, whatever their coverage. A
+parameterized test is named once per line, with the invocations that reach it, such as `CoreQuidemTest.test[1-3, 33]`.
+The numbers are the indexes JUnit gives the invocations, the ones a default display name shows in brackets. Where
+invocations nest, as for a dynamic test in a dynamic container or a parameterized method of a `@ParameterizedClass`
+class, each level gives its index, outer level first, separated by `/`: `FooTest.cases[2/5]` is the fifth child of the
+factory's second child, dynamic tests and containers counted together. A JUnit 4 parameterized test is grouped this way
+when its name ends in a whole number of at most nine digits in brackets, with no sign or leading zero, such as the
+default `FooTest.bar[3]`. A `@Parameters(name = ...)` name of that shape, such as `{0}` with integer parameters, is
+grouped too, and the numbers printed are then those parameters; any other name gets a row of its own, so invocations
+whose names are the same share one.
 
 `cribro:pitest-diff` is not part of `test`, and a surviving mutant never fails the build. It costs one run of the target
 tests plus a partial run per mutant, so narrow `-Dcribro.pitestTargetTests` to the test classes that exercise the
