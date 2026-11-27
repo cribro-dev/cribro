@@ -252,25 +252,39 @@ public final class PitestRun {
   }
 
   /**
-   * Returns the line naming the JVM arguments PIT ran the tests without, or null where there are
-   * none.
+   * Returns the lines naming the JVM arguments PIT ran the tests without, or null where there are
+   * none: a line per reason, followed by each of its arguments on a line of its own, indented, so
+   * that an argument holding whitespace reads as one. A carriage return or line feed inside an
+   * argument is printed as {@code \r} or {@code \n}, so it cannot start the next argument's
+   * line; a backslash is printed as it is, as a Windows path holds one.
    *
+   * @param leftOut the arguments keyed by why they are left out, such as {@link
+   *     PitestJvmArgs#leftOutByReason()} returns
    * @param source what the arguments came from, such as {@code the test task}
    */
-  public static String leftOutMessage(List<String> leftOut, String source) {
+  public static String leftOutMessage(Map<String, List<String>> leftOut, String source) {
     if (leftOut.isEmpty()) {
       return null;
     }
-    return "PIT ran the tests without these JVM arguments of "
-        + source
-        + ", since it splits arguments at commas and whitespace: "
-        + String.join(" ", leftOut);
+    return leftOut.entrySet().stream()
+        .map(
+            reason ->
+                "PIT ran the tests without these JVM arguments of "
+                    + source
+                    + ", since "
+                    + reason.getKey()
+                    + ":\n  "
+                    + reason.getValue().stream()
+                        .map(arg -> arg.replace("\r", "\\r").replace("\n", "\\n"))
+                        .collect(Collectors.joining("\n  ")))
+        .collect(Collectors.joining("\n"));
   }
 
   /**
    * Returns the message of a PIT run that failed: its exit code and the end of {@link #LOG}.
    *
-   * @param leftOut the line {@link #leftOutMessage} returned, or null
+   * @param leftOut the lines naming the arguments left out, such as {@link #leftOutMessage}
+   *     returns, or null
    */
   public static String failureMessage(int exitCode, File repository, File log, String leftOut)
       throws IOException {
