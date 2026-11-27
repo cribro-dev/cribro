@@ -15,6 +15,7 @@
  */
 package io.github.cribrodev;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertLinesMatch;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -44,6 +45,7 @@ class PitestRunTest {
         .targetClasses(List.of("demo.Calc"))
         .reportDir(directory.resolve("report").toFile())
         .changedLines(directory.resolve("changed-lines.txt").toFile())
+        .repository(directory.toFile())
         .sourceEncoding("UTF-8")
         .classPath(classPath);
   }
@@ -222,11 +224,26 @@ class PitestRunTest {
   }
 
   @Test
-  void pitsFilterGetsTheChangedLinesFile() {
-    File changedLines = directory.resolve("changed-lines.txt").toFile();
+  void pitsFilterGetsTheChangedLinesFileAndTheRepository() {
+    Map<String, String> properties = pit(List.of()).systemProperties();
 
-    assertEquals(
-        changedLines.getAbsolutePath(),
-        pit(List.of()).systemProperties().get(ChangedLinesFile.PITEST_PROPERTY));
+    assertAll(
+        () ->
+            assertEquals(
+                directory.resolve("changed-lines.txt").toFile().getAbsolutePath(),
+                properties.get(ChangedLinesFile.PITEST_PROPERTY),
+                ChangedLinesFile.PITEST_PROPERTY),
+        () ->
+            assertEquals(
+                directory.toFile().getAbsolutePath(),
+                properties.get(ChangedLinesFile.REPOSITORY_PROPERTY),
+                ChangedLinesFile.REPOSITORY_PROPERTY));
+  }
+
+  @Test
+  void aRunWithoutARepositoryIsRefused() {
+    PitestRun pit = pit(List.of()).repository(null);
+
+    assertThrows(IllegalStateException.class, pit::systemProperties);
   }
 }

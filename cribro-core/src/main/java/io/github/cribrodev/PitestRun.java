@@ -76,6 +76,7 @@ public final class PitestRun {
   private List<String> targetClasses = List.of();
   private File reportDir;
   private File changedLines;
+  private File repository;
   private String sourceEncoding;
   private String targetTests;
   private List<File> mutableCodePaths = List.of();
@@ -102,6 +103,15 @@ public final class PitestRun {
   /** The {@link ChangedLinesFile} PIT's filter reads, which limits the mutants to changed lines. */
   public PitestRun changedLines(File changedLines) {
     this.changedLines = changedLines;
+    return this;
+  }
+
+  /**
+   * The repository the paths of {@link #changedLines} are relative to, where PIT's filter reads the
+   * changed files. Required.
+   */
+  public PitestRun repository(File repository) {
+    this.repository = repository;
     return this;
   }
 
@@ -216,15 +226,20 @@ public final class PitestRun {
   }
 
   /**
-   * Returns the system properties the PIT JVM starts with: the {@link ChangedLinesFile} for PIT's
-   * filter, and the {@code file.encoding} PIT reads the classpath file of {@link #arguments()} in.
+   * Returns the system properties the PIT JVM starts with: the {@link ChangedLinesFile} and the
+   * repository for PIT's filter, and the {@code file.encoding} PIT reads the classpath file of
+   * {@link #arguments()} in.
    */
   public Map<String, String> systemProperties() {
     if (changedLines == null) {
       throw new IllegalStateException("changedLines is not set");
     }
+    if (repository == null) {
+      throw new IllegalStateException("repository is not set");
+    }
     Map<String, String> properties = new LinkedHashMap<>();
     properties.put(ChangedLinesFile.PITEST_PROPERTY, changedLines.getAbsolutePath());
+    properties.put(ChangedLinesFile.REPOSITORY_PROPERTY, repository.getAbsolutePath());
     properties.put("file.encoding", FILE_ENCODING);
     return properties;
   }

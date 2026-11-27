@@ -15,10 +15,12 @@
  */
 package io.github.cribrodev;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import org.junit.jupiter.api.Assumptions;
@@ -84,6 +86,23 @@ class SourceLinesTest {
     Files.createDirectories(file.getParent());
     Files.write(file, new byte[] {(byte) 0xC3, (byte) 0x28, '\n'});
     assertEquals("", workingTree().get(PATH, 1));
+  }
+
+  @Test
+  void theLenientTextOfAFileThatIsNotUtf8KeepsItsAsciiCharacters() throws IOException {
+    Path file = directory.resolve(PATH);
+    Files.createDirectories(file.getParent());
+    Files.write(file, "class A {\n} // \u00a9\n".getBytes(StandardCharsets.ISO_8859_1));
+    SourceLines sources = workingTree();
+    assertAll(
+        () -> assertEquals("} // \ufffd", sources.lenient(PATH, 2), "lenient(PATH, 2)"),
+        () -> assertEquals("", sources.get(PATH, 2), "get(PATH, 2)"));
+  }
+
+  @Test
+  void theLenientTextOfAUtf8FileIsTheLineAsItIs() throws IOException {
+    write("class A {", "} // \u00a9");
+    assertEquals("} // \u00a9", workingTree().lenient(PATH, 2));
   }
 
   /**

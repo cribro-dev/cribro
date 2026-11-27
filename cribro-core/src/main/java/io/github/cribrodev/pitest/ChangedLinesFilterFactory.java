@@ -16,6 +16,8 @@
 package io.github.cribrodev.pitest;
 
 import io.github.cribrodev.ChangedLinesFile;
+import io.github.cribrodev.SourceLines;
+import java.io.File;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Path;
@@ -28,18 +30,21 @@ import org.pitest.plugin.Feature;
 
 /**
  * Creates a {@link ChangedLinesFilter} over the {@link ChangedLinesFile} that the system property
- * {@value #PROPERTY} names.
+ * {@value #PROPERTY} names, reading the changed files under the repository that {@value
+ * #REPOSITORY} names.
  *
  * <p>PIT finds this factory through {@link java.util.ServiceLoader} on its own classpath. Whatever
- * puts the factory there also sets the property: the Gradle {@code pitestDiff} task and the Maven
- * goal {@code cribro:pitest-diff} do both. The feature is on by default so that the caller need not
- * also pass {@code --features}, and a missing property fails the run rather than letting it mutate
- * every line of the target classes. The filter writes the changed lines with bytecode to PIT's
- * report directory.
+ * puts the factory there also sets both properties, as the Gradle {@code pitestDiff} task and the
+ * Maven goal {@code cribro:pitest-diff} do. The feature is on by default so that the caller need
+ * not also pass {@code --features}, and either property missing fails the run rather than letting
+ * it mutate every line of the target classes. The filter writes the changed lines with bytecode to
+ * PIT's report directory.
  */
 public final class ChangedLinesFilterFactory implements MutationInterceptorFactory {
 
   private static final String PROPERTY = ChangedLinesFile.PITEST_PROPERTY;
+
+  private static final String REPOSITORY = ChangedLinesFile.REPOSITORY_PROPERTY;
 
   @Override
   public String description() {
@@ -60,6 +65,14 @@ public final class ChangedLinesFilterFactory implements MutationInterceptorFacto
       throw new IllegalStateException(
           "System property " + PROPERTY + " is not set; it must name the changed-lines file");
     }
+    String repository = System.getProperty(REPOSITORY);
+    if (repository == null) {
+      throw new IllegalStateException(
+          "System property "
+              + REPOSITORY
+              + " is not set; it must name the repository the changed-lines file's paths are"
+              + " relative to");
+    }
     Map<String, NavigableSet<Integer>> lines;
     Map<String, String> paths;
     try {
@@ -71,6 +84,7 @@ public final class ChangedLinesFilterFactory implements MutationInterceptorFacto
     return new ChangedLinesFilter(
         lines,
         paths,
+        SourceLines.under(new File(repository)),
         Path.of(params.data().getReportDir()).resolve(ChangedLinesFile.WITH_BYTECODE));
   }
 }

@@ -56,9 +56,17 @@ public final class ChangedLinesFile {
   public static final String PITEST_PROPERTY = "cribro.pitest.changedLines";
 
   /**
-   * The name of the file, in PIT's report directory, that holds the changed lines of the run with
-   * bytecode in a class PIT may mutate. The PIT interceptor writes it in this class's format, and
-   * the mutation report counts the changed lines from it.
+   * The system property naming the repository the paths of the file are relative to, set on the
+   * JVM that runs PIT beside {@link #PITEST_PROPERTY}, so that the interceptor reads each changed
+   * file where the build reads it.
+   */
+  public static final String REPOSITORY_PROPERTY = "cribro.pitest.repository";
+
+  /**
+   * The name of the file, in PIT's report directory, that holds the run's changed lines that hold
+   * code, as {@link CodeLines#holdsCode} decides, and emit bytecode in a class PIT may mutate.
+   * The PIT interceptor writes it in this class's format, and the mutation report counts the
+   * changed lines from it.
    */
   public static final String WITH_BYTECODE = "changed-lines-with-bytecode.txt";
 

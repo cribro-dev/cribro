@@ -17,12 +17,15 @@ package io.github.cribrodev.pitest;
 
 import io.github.cribrodev.ChangedFile;
 import io.github.cribrodev.ChangedLinesFile;
+import io.github.cribrodev.CodeLines;
 import io.github.cribrodev.SourceFileKey;
+import io.github.cribrodev.SourceLines;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.NavigableSet;
@@ -44,7 +47,7 @@ import org.pitest.mutationtest.engine.MutationDetails;
 
 /**
  * Drops every mutant whose line the branch did not change, and records which changed lines have
- * bytecode.
+ * bytecode and hold code.
  *
  * <p>A mutant is matched to its source file through the package of its class and the file name
  * the class records, which is how a {@link io.github.cribrodev.ChangedLinesFile} keys its
@@ -60,18 +63,24 @@ final class ChangedLinesFilter implements MutationInterceptor {
 
   private final Map<String, NavigableSet<Integer>> changed;
   private final Map<String, String> paths;
+  private final SourceLines sources;
   private final Path withBytecode;
 
   /**
    * @param changed the changed line numbers, keyed by {@link SourceFileKey}
    * @param paths the repository-relative path of each changed file, keyed by {@link
    *     SourceFileKey}
-   * @param withBytecode the file to write the changed lines with bytecode to
+   * @param sources the working tree the paths are relative to
+   * @param withBytecode the file to write the changed lines with bytecode that hold code to
    */
   ChangedLinesFilter(
-      Map<String, NavigableSet<Integer>> changed, Map<String, String> paths, Path withBytecode) {
+      Map<String, NavigableSet<Integer>> changed,
+      Map<String, String> paths,
+      SourceLines sources,
+      Path withBytecode) {
     this.changed = changed;
     this.paths = paths;
+    this.sources = sources;
     this.withBytecode = withBytecode;
   }
 
@@ -91,8 +100,15 @@ final class ChangedLinesFilter implements MutationInterceptor {
   }
 
   /**
-   * Writes the changed lines that a method of one of the classes records in its line table, in the
-   * {@link ChangedLinesFile} format.
+   * Writes the changed lines that a method of one of the classes records in its line table and
+   * that hold code, in the {@link ChangedLinesFile} format.
+   *
+   * <p>A line holds code where {@link CodeLines#holdsCode} says so, given whether the line is the
+   * first line of a method and the line's text as {@link SourceLines#lenient} reads it, as the
+   * coverage reports read it. Every line is passed as carrying
+   * no branch: PIT, like JaCoCo, leaves out the branches the compiler generates, such as the null
+   * check javac puts on the closing brace of a try-with-resources block, and a branch PIT keeps
+   * carries a mutant, which {@link io.github.cribrodev.PitestSurvivors} counts on its line.
    *
    * <p>The lines of a bridge method and of a synthetic method other than a lambda body are left
    * out: the compiler generated that code. JaCoCo leaves them out of a Java class too, but keeps
@@ -101,6 +117,7 @@ final class ChangedLinesFilter implements MutationInterceptor {
    */
   void writeLinesWithBytecode(Stream<ClassTree> classes) throws IOException {
     Map<String, NavigableSet<Integer>> found = new TreeMap<>();
+    Map<String, NavigableSet<Integer>> methodStarts = new HashMap<>();
     classes.forEach(
         tree -> {
           ClassNode node = tree.rawNode();
@@ -119,18 +136,32 @@ final class ChangedLinesFilter implements MutationInterceptor {
             if (!isWritten(method)) {
               continue;
             }
+            int firstLine = Integer.MAX_VALUE;
             for (AbstractInsnNode instruction : method.instructions) {
-              if (instruction instanceof LineNumberNode
-                  && lines.contains(((LineNumberNode) instruction).line)) {
-                found
-                    .computeIfAbsent(key, unused -> new TreeSet<>())
-                    .add(((LineNumberNode) instruction).line);
+              if (instruction instanceof LineNumberNode) {
+                int line = ((LineNumberNode) instruction).line;
+                firstLine = Math.min(firstLine, line);
+                if (lines.contains(line)) {
+                  found.computeIfAbsent(key, unused -> new TreeSet<>()).add(line);
+                }
               }
             }
+            methodStarts.computeIfAbsent(key, unused -> new TreeSet<>()).add(firstLine);
           }
         });
     List<ChangedFile> files = new ArrayList<>();
-    found.forEach((key, lines) -> files.add(new ChangedFile(paths.get(key), key, lines)));
+    found.forEach(
+        (key, lines) -> {
+          String path = paths.get(key);
+          NavigableSet<Integer> code = new TreeSet<>();
+          for (int line : lines) {
+            if (CodeLines.holdsCode(
+                false, methodStarts.get(key).contains(line), sources.lenient(path, line))) {
+              code.add(line);
+            }
+          }
+          files.add(new ChangedFile(path, key, code));
+        });
     ChangedLinesFile.write(withBytecode, List.of(), files);
   }
 

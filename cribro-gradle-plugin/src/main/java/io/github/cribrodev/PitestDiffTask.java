@@ -134,7 +134,10 @@ public abstract class PitestDiffTask extends DefaultTask {
   @OutputDirectory
   public abstract DirectoryProperty getReportDir();
 
-  /** The directory the printed paths are relative to. */
+  /**
+   * The directory the printed paths are relative to, and the one PIT's filter reads the changed
+   * files under.
+   */
   @Internal
   public abstract DirectoryProperty getRepositoryRoot();
 
@@ -173,6 +176,7 @@ public abstract class PitestDiffTask extends DefaultTask {
             .threads(getThreads().get())
             .timeoutConst(getTimeoutConst().get())
             .changedLines(changedLines.toFile())
+            .repository(getRepositoryRoot().get().getAsFile())
             // javac compiles in the Gradle JVM's charset where the build sets no encoding.
             .sourceEncoding(Charset.defaultCharset().name());
     List<String> arguments = pit.arguments();
