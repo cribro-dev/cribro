@@ -94,12 +94,19 @@ script on a one-class build with both Gradle 8.14.3 and its tests on JDK 11.
    ```
 
 3. Tell the agents that work on the project. `./gradlew -q cribro` prints the guide for the version the build runs, so
-   a note in `AGENTS.md`, or in whichever file the project's agents read, needs only to name that command:
+   a note in `AGENTS.md`, or in whichever file the project's agents read, names the commands and the two markers and
+   leaves the rest to the guide:
 
    ```markdown
    After changing the Java or Kotlin sources under `src/main` of a module, run `./gradlew <project>:test`, where
-   `<project>` is that module's Gradle project path, such as `:app`, and act on the diff coverage report it
-   prints. `./gradlew -q cribro` prints how to read the reports and how to run mutation testing.
+   `<project>` is that module's Gradle project path, such as `:app`, and act on the diff coverage report it prints.
+   Once the changed lines are covered, run `./gradlew <project>:pitestDiff -Pcribro.pitestTargetTests=<test classes>`
+   and act on the mutants it reports; `test` does not run it.
+   Mark an uncovered line that is unreachable or not worth a test with `// diff-coverage: ignore -- <reason>`, and a
+   mutant no caller can observe with `// mutant: equivalent <id> -- <reason>`, where `<id>` is the text in brackets
+   after the mutant in the `pitestDiff` report, such as `MathMutator#2`.
+   Before your first measurement in a task, run `./gradlew -q cribro`: it prints how to read both reports and how to
+   write the markers.
    ```
 
 To upgrade, change the version in `settings.gradle(.kts)`.
@@ -299,13 +306,21 @@ Tried on Guava, whose tests live in `guava-tests` and test the code of `guava`, 
    ```
 
 3. Tell the agents that work on the project. `mvn -q cribro:guide` prints the guide for the version the build loads,
-   so a note in `AGENTS.md`, or in whichever file the project's agents read, needs only to name it:
+   so a note in `AGENTS.md`, or in whichever file the project's agents read, names the commands and the two markers and
+   leaves the rest to the guide:
 
    ```markdown
    After changing the Java or Kotlin sources under `src/main` of a module, run `mvn -pl <module> -am test`, where
    `<module>` is the module whose tests exercise the change, such as `:app`, and act on the diff coverage report it
    prints.
-   `mvn -q cribro:guide` prints how to read the reports and how to run mutation testing.
+   Once the changed lines are covered, run
+   `mvn -pl <module> -am test-compile cribro:pitest-diff -Dcribro.pitestTargetTests=<test classes>` and act on the
+   mutants it reports; `test` does not run it.
+   Mark an uncovered line that is unreachable or not worth a test with `// diff-coverage: ignore -- <reason>`, and a
+   mutant no caller can observe with `// mutant: equivalent <id> -- <reason>`, where `<id>` is the text in brackets
+   after the mutant in the `cribro:pitest-diff` report, such as `MathMutator#2`.
+   Before your first measurement in a task, run `mvn -q cribro:guide`: it prints how to read both reports and how to
+   write the markers.
    ```
 
 To upgrade, change the version in `.mvn/extensions.xml`.
