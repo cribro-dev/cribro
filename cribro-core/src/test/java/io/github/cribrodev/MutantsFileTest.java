@@ -37,8 +37,11 @@ class MutantsFileTest {
             "SURVIVED",
             "com.x.A$Inner",
             "m",
+            "(I)Z",
             "A.java",
             12,
+            "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator",
+            7,
             "negated conditional",
             List.of("com.x.T.a(com.x.T)", "com.x.T.b(com.x.T)"));
     Path file = directory.resolve(MutantsFile.NAME);
@@ -52,8 +55,15 @@ class MutantsFileTest {
         () -> assertEquals("SURVIVED", back.status(), "status"),
         () -> assertEquals("com.x.A$Inner", back.mutatedClass(), "mutatedClass"),
         () -> assertEquals("m", back.method(), "method"),
+        () -> assertEquals("(I)Z", back.methodDescriptor(), "methodDescriptor"),
         () -> assertEquals("A.java", back.sourceFile(), "sourceFile"),
         () -> assertEquals(12, back.lineNumber(), "lineNumber"),
+        () ->
+            assertEquals(
+                "org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator",
+                back.mutator(),
+                "mutator"),
+        () -> assertEquals(7, back.firstIndex(), "firstIndex"),
         () -> assertEquals("negated conditional", back.description(), "description"),
         () ->
             assertEquals(
@@ -63,9 +73,18 @@ class MutantsFileTest {
   @Test
   void aTabInADescriptionIsWrittenAsASpace() {
     assertEquals(
-        "KILLED\tcom.x.A\tm\tA.java\t3\tremoved call to a b",
+        "KILLED\tcom.x.A\tm\t()V\tA.java\t3\tVoidMethodCallMutator\t0\tremoved call to a b",
         MutantsFile.line(
             new MutantsFile.Mutant(
-                "KILLED", "com.x.A", "m", "A.java", 3, "removed call to a\tb", List.of())));
+                "KILLED",
+                "com.x.A",
+                "m",
+                "()V",
+                "A.java",
+                3,
+                "VoidMethodCallMutator",
+                0,
+                "removed call to a\tb",
+                List.of())));
   }
 }

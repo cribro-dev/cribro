@@ -27,9 +27,10 @@ import java.util.List;
  * Writes and reads the mutants of one PIT run as a text file, one mutant per line.
  *
  * <p>A line holds tab-separated fields: the status PIT gave the mutant, the mutated class, the
- * method, the source file the class records, the line number, the description, and then the tests
- * PIT recorded as covering the mutant, one per field. A tab or a line break inside a field is
- * written as a space.
+ * method, its descriptor, the source file the class records, the line number, the mutator, the
+ * index of the first instruction the mutant changes, the description, and then the tests PIT
+ * recorded as covering the mutant, one per field. A tab or a line break inside a field is written
+ * as a space.
  *
  * <p>The PIT listener in {@code io.github.cribrodev.pitest} writes the file inside the PIT
  * process and the build reads it, so this class depends on nothing but the JDK.
@@ -52,8 +53,11 @@ public final class MutantsFile {
     private final String status;
     private final String mutatedClass;
     private final String method;
+    private final String methodDescriptor;
     private final String sourceFile;
     private final int lineNumber;
+    private final String mutator;
+    private final int firstIndex;
     private final String description;
     private final List<String> tests;
 
@@ -61,15 +65,21 @@ public final class MutantsFile {
         String status,
         String mutatedClass,
         String method,
+        String methodDescriptor,
         String sourceFile,
         int lineNumber,
+        String mutator,
+        int firstIndex,
         String description,
         List<String> tests) {
       this.status = status;
       this.mutatedClass = mutatedClass;
       this.method = method;
+      this.methodDescriptor = methodDescriptor;
       this.sourceFile = sourceFile;
       this.lineNumber = lineNumber;
+      this.mutator = mutator;
+      this.firstIndex = firstIndex;
       this.description = description;
       this.tests = tests;
     }
@@ -88,12 +98,34 @@ public final class MutantsFile {
       return method;
     }
 
+    /** Returns the descriptor of the method, such as {@code (I)Z}. */
+    public String methodDescriptor() {
+      return methodDescriptor;
+    }
+
     public String sourceFile() {
       return sourceFile;
     }
 
     public int lineNumber() {
       return lineNumber;
+    }
+
+    /**
+     * Returns the mutator as PIT names it, such as {@code
+     * org.pitest.mutationtest.engine.gregor.mutators.RemoveConditionalMutator_EQUAL_ELSE}.
+     */
+    public String mutator() {
+      return mutator;
+    }
+
+    /**
+     * Returns the index of the first instruction the mutant changes, counted from the start of its
+     * method; of two mutants a mutator makes on one line, the one with the lower index comes first
+     * in the method's bytecode.
+     */
+    public int firstIndex() {
+      return firstIndex;
     }
 
     public String description() {
@@ -106,6 +138,9 @@ public final class MutantsFile {
     }
   }
 
+  /** The fields every line holds before the tests. */
+  private static final int FIXED_FIELDS = 9;
+
   private MutantsFile() {}
 
   /** Returns the line the file holds for one mutant, without the line break. */
@@ -114,8 +149,11 @@ public final class MutantsFile {
     fields.add(mutant.status());
     fields.add(mutant.mutatedClass());
     fields.add(mutant.method());
+    fields.add(mutant.methodDescriptor());
     fields.add(mutant.sourceFile());
     fields.add(Integer.toString(mutant.lineNumber()));
+    fields.add(mutant.mutator());
+    fields.add(Integer.toString(mutant.firstIndex()));
     fields.add(mutant.description());
     fields.addAll(mutant.tests());
     List<String> cleaned = new ArrayList<>();
@@ -133,8 +171,9 @@ public final class MutantsFile {
         continue;
       }
       String[] fields = line.split("\t", -1);
-      if (fields.length < 6) {
-        throw new IOException("Fewer than 6 fields in " + file + " line: " + line);
+      if (fields.length < FIXED_FIELDS) {
+        throw new IOException(
+            "Fewer than " + FIXED_FIELDS + " fields in " + file + " line: " + line);
       }
       mutants.add(
           new Mutant(
@@ -142,9 +181,12 @@ public final class MutantsFile {
               fields[1],
               fields[2],
               fields[3],
-              Integer.parseInt(fields[4]),
-              fields[5],
-              List.copyOf(Arrays.asList(fields).subList(6, fields.length))));
+              fields[4],
+              Integer.parseInt(fields[5]),
+              fields[6],
+              Integer.parseInt(fields[7]),
+              fields[8],
+              List.copyOf(Arrays.asList(fields).subList(FIXED_FIELDS, fields.length))));
     }
     return mutants;
   }

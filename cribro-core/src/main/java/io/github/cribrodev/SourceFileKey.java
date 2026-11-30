@@ -20,6 +20,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
+import java.util.Arrays;
 import java.util.List;
 import java.util.stream.Collectors;
 
@@ -137,6 +138,41 @@ public final class SourceFileKey {
     StringBuilder name = new StringBuilder();
     at = skipQualifiedName(text, skipSpaceAndComments(text, at, kotlin), kotlin, name);
     return at < 0 ? null : name.toString();
+  }
+
+  /**
+   * Returns, for each character of a Java or Kotlin source, whether it lies inside a string or
+   * character literal, by the rules {@link #declaredPackage} splits a text into tokens with. A
+   * Kotlin template counts as part of its string. A text block or raw string that never closes
+   * runs to the end of the text, and any other literal that never closes to the end of its line.
+   * The Unicode escapes of a Java text are read as written.
+   */
+  static boolean[] literals(String text, boolean kotlin) {
+    boolean[] literal = new boolean[text.length()];
+    int dollars = 0;
+    int at = 0;
+    while (at < text.length()) {
+      char c = text.charAt(at);
+      int next;
+      if (text.startsWith("//", at)) {
+        next = skipLineComment(text, at);
+      } else if (text.startsWith("/*", at)) {
+        next = skipBlockComment(text, at, kotlin);
+      } else if (c == '"' || c == '\'') {
+        next = skipLiteral(text, at, kotlin, dollars);
+        if (next < 0 && !text.startsWith("\"\"\"", at)) {
+          next = skipLineComment(text, at);
+        }
+        Arrays.fill(literal, at, next < 0 ? text.length() : next, true);
+      } else if (kotlin && c == '`') {
+        next = skipIdentifier(text, at);
+      } else {
+        next = at + 1;
+      }
+      dollars = c == '$' ? dollars + 1 : 0;
+      at = next < 0 ? text.length() : Math.max(next, at + 1);
+    }
+    return literal;
   }
 
   /**

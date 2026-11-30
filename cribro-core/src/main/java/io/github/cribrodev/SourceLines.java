@@ -87,6 +87,17 @@ public final class SourceLines {
   }
 
   /**
+   * Returns every line of a file as the working tree holds it, or no line where the file cannot be
+   * read or decoded, as {@link #get} treats it.
+   *
+   * @param path repository-relative path, as a git diff spells it
+   */
+  List<String> lines(String path) {
+    Text text = text(path);
+    return text.decoded ? text.lines : List.of();
+  }
+
+  /**
    * Returns one line with each byte sequence that is not UTF-8 replaced by {@code U+FFFD}, or an
    * empty string where the file cannot be read or has no such line.
    *
