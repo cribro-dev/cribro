@@ -27,6 +27,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -48,25 +49,55 @@ class PitestSurvivorsTest {
           + "  - the tests miss behavior the change defines: add or strengthen a test,"
           + " next to the tests named for its line\n"
           + "  - no caller can observe the difference, so the mutant is equivalent:"
-          + " say so in the pull request\n"
+          + " add // mutant: equivalent <id> -- <reason> to its line, where <id> is the text in"
+          + " brackets after the mutant, and say so in the pull request\n"
           + "  - you cannot tell: report it as unresolved";
 
   @TempDir Path repository;
 
   /**
    * Returns the mutants.tsv line for a mutant in method {@code m} of the given class of package
-   * {@code com.x}, covered by the given tests of class {@code com.x.T}.
+   * {@code com.x}, covered by the given tests of class {@code com.x.T}. The mutator is named after
+   * the description, so {@code negated conditional} is made by {@code NegatedConditional}, and the
+   * mutant changes the instruction at index 0.
    */
   private static String mutation(
       String status, String className, String file, int line, String description, String... tests) {
+    return mutation(status, className, file, line, mutatorOf(description), 0, description, tests);
+  }
+
+  /**
+   * Returns the mutants.tsv line for a mutant in method {@code m} of the given class of package
+   * {@code com.x}, made by a mutator of package {@code org.pitest.mutators} that changes the
+   * instruction at the given index, and covered by the given tests of class {@code com.x.T}.
+   */
+  private static String mutation(
+      String status,
+      String className,
+      String file,
+      int line,
+      String mutator,
+      int index,
+      String description,
+      String... tests) {
     StringBuilder out =
         new StringBuilder(
-            status + "\tcom.x." + className + "\tm\t" + file + "\t" + line + "\t" + description
+            status + "\tcom.x." + className + "\tm\t()V\t" + file + "\t" + line
+                + "\torg.pitest.mutators." + mutator + "\t" + index + "\t" + description
                 + " for com/x/" + className + "::m");
     for (String test : tests) {
       out.append("\tcom.x.").append(test).append("(com.x.T)");
     }
     return out.toString();
+  }
+
+  /** Returns the mutator name the one-argument {@code mutation} gives a description. */
+  private static String mutatorOf(String description) {
+    StringBuilder name = new StringBuilder();
+    for (String word : description.split(" ")) {
+      name.append(Character.toUpperCase(word.charAt(0))).append(word.substring(1));
+    }
+    return name.toString();
   }
 
   /** Writes the mutants to mutants.tsv and returns the path. */
@@ -118,6 +149,7 @@ class PitestSurvivorsTest {
         repository.toFile(),
         List.of(new File("absent"), sources.toFile()),
         paths,
+        Map.of(),
         withBytecode);
   }
 
@@ -132,6 +164,7 @@ class PitestSurvivorsTest {
         repository.resolve("absent/mutants.tsv").toFile(),
         repository.toFile(),
         List.of(repository.toFile()),
+        Map.of(),
         Map.of(),
         withBytecode);
   }
@@ -157,7 +190,7 @@ class PitestSurvivorsTest {
               + "\n"
               + "  gen/A.java\n"
               + "    2: g2\n"
-              + "        survived: removed call, in m\n"
+              + "        survived: removed call, in m [RemovedCall]\n"
               + "\n"
               + "Live mutants on 1 line in 1 file."
               + LIVE_FOOTER,
@@ -176,7 +209,7 @@ class PitestSurvivorsTest {
               + "\n"
               + "  src/com/x/A.java\n"
               + "    2: a2\n"
-              + "        survived: removed call, in m\n"
+              + "        survived: removed call, in m [RemovedCall]\n"
               + "\n"
               + "Live mutants on 1 line in 1 file."
               + LIVE_FOOTER,
@@ -196,11 +229,11 @@ class PitestSurvivorsTest {
               + "\n"
               + "  src/D.java\n"
               + "    1: d1\n"
-              + "        survived: removed call, in m\n"
+              + "        survived: removed call, in m [RemovedCall]\n"
               + "\n"
               + "Live mutants on 1 line in 1 file."
               + LIVE_FOOTER,
-          run("SURVIVED\tD\tm\tD.java\t1\tremoved call for D::m")
+          run("SURVIVED\tD\tm\t()V\tD.java\t1\tRemovedCall\t0\tremoved call for D::m")
               .render(DiffCoverageReport.Limits.NONE, List.of()));
     }
   }
@@ -214,12 +247,12 @@ class PitestSurvivorsTest {
             + "\n"
             + "  src/com/x/A.java\n"
             + "    2: a2\n"
-            + "        survived: negated conditional, in m\n"
-            + "        survived: removed call, in m\n"
+            + "        survived: negated conditional, in m [NegatedConditional]\n"
+            + "        survived: removed call, in m [RemovedCall]\n"
             + "        reached by 1 test:\n"
             + "          T.t1\n"
             + "    4: a4\n"
-            + "        no test reaches it: replaced return value with null, in m\n"
+            + "        no test reaches it: replaced return value with null, in m [ReplacedReturnValueWithNull]\n"
             + "\n"
             + "Live mutants on 2 lines in 1 file." + LIVE_FOOTER,
         run(
@@ -346,7 +379,7 @@ class PitestSurvivorsTest {
             + "\n"
             + "  src/com/x/A.java\n"
             + "    1: a1\n"
-            + "        no test reaches it: removed call, in m\n"
+            + "        no test reaches it: removed call, in m [RemovedCall]\n"
             + "\n"
             + "Live mutants on 1 line in 1 file."
             + LIVE_FOOTER,
@@ -363,13 +396,13 @@ class PitestSurvivorsTest {
             + "\n"
             + "  src/com/x/B.java\n"
             + "    1: b1\n"
-            + "        survived: removed call, in m\n"
+            + "        survived: removed call, in m [RemovedCall]\n"
             + "    2: b2\n"
-            + "        survived: removed call, in m\n"
+            + "        survived: removed call, in m [RemovedCall]\n"
             + "\n"
             + "  src/com/x/A.java\n"
             + "    1: a1\n"
-            + "        survived: removed call, in m\n"
+            + "        survived: removed call, in m [RemovedCall]\n"
             + "\n"
             + "Live mutants on 3 lines in 2 files." + LIVE_FOOTER,
         run(
@@ -388,7 +421,7 @@ class PitestSurvivorsTest {
             + "\n"
             + "  src/com/x/B.java\n"
             + "    1: b1\n"
-            + "        survived: removed call, in m\n"
+            + "        survived: removed call, in m [RemovedCall]\n"
             + "    1 more line\n"
             + "\n"
             + "  1 more file\n"
@@ -443,7 +476,7 @@ class PitestSurvivorsTest {
             + "\n"
             + "  src/com/x/A.java\n"
             + "    1: a1\n"
-            + "        survived: removed call, in m\n"
+            + "        survived: removed call, in m [RemovedCall]\n"
             + "        reached by 5 tests, among them:\n"
             + "          T.d\n"
             + "          T.e\n"
@@ -451,7 +484,7 @@ class PitestSurvivorsTest {
             + "\n"
             + "  src/com/x/B.java\n"
             + "    1: b1\n"
-            + "        survived: removed call, in m\n"
+            + "        survived: removed call, in m [RemovedCall]\n"
             + "        reached by 2 tests:\n"
             + "          T.d\n"
             + "          T.e\n"
@@ -476,15 +509,15 @@ class PitestSurvivorsTest {
             + "\n"
             + "  src/com/x/A.java\n"
             + "    1: a1\n"
-            + "        survived: removed call, in m\n"
-            + "        survived: negated conditional, in m\n"
+            + "        survived: removed call, in m [RemovedCall]\n"
+            + "        survived: negated conditional, in m [NegatedConditional]\n"
             + "        reached by 2 tests:\n"
             + "          U.q\n"
             + "          T.p[1-3, 10, 33]\n"
             + "\n"
             + "  src/com/x/B.java\n"
             + "    1: b1\n"
-            + "        survived: removed call, in m\n"
+            + "        survived: removed call, in m [RemovedCall]\n"
             + "        reached by 1 test:\n"
             + "          U.q\n"
             + "\n"
@@ -541,7 +574,7 @@ class PitestSurvivorsTest {
             + "\n"
             + "  src/com/x/A.java\n"
             + "    1: a1\n"
-            + "        survived: removed call, in m\n"
+            + "        survived: removed call, in m [RemovedCall]\n"
             + "    1 more line\n"
             + "\n"
             + "  1 more file\n"
@@ -568,6 +601,7 @@ class PitestSurvivorsTest {
             build.resolve("mutants.tsv").toFile(),
             repository.toFile(),
             List.of(repository.toFile()),
+            Map.of(),
             Map.of(),
             null);
 
@@ -603,6 +637,7 @@ class PitestSurvivorsTest {
             repository.toFile(),
             List.of(sources.toFile()),
             Map.of(),
+            Map.of(),
             Map.of());
 
     assertEquals(
@@ -612,7 +647,7 @@ class PitestSurvivorsTest {
             + "\n"
             + "  src/com/x/A.java\n"
             + "    1: \n"
-            + "        survived: removed call, in m\n"
+            + "        survived: removed call, in m [RemovedCall]\n"
             + "\n"
             + "Live mutants on 1 line in 1 file."
             + LIVE_FOOTER,
@@ -627,6 +662,380 @@ class PitestSurvivorsTest {
   @Test
   void aConstructorIsNamedAsSuch() {
     assertEquals("a constructor", PitestSurvivors.readableMethod("<init>"));
+  }
+
+  @Nested
+  class TheEquivalentMarker {
+
+    private static final String SCOPE =
+        "Mutation testing of changed lines against origin/master (abc), all tests\n";
+
+    /**
+     * Returns the mutants.tsv line for a mutant of the given class of package {@code com.x}, in
+     * file A.java, made by a mutator of package {@code org.pitest.mutators}, covered by no test.
+     */
+    private String row(
+        String status,
+        String className,
+        String method,
+        String descriptor,
+        int line,
+        String mutator,
+        int index,
+        String description) {
+      return status + "\tcom.x." + className + "\t" + method + "\t" + descriptor + "\tA.java\t"
+          + line + "\torg.pitest.mutators." + mutator + "\t" + index + "\t" + description;
+    }
+
+    /**
+     * Reads a run whose only source is com/x/A.java with the given text, and every line of which
+     * is a changed line with bytecode.
+     */
+    private PitestSurvivors runOn(String source, String... mutations) throws IOException {
+      Set<Integer> changed = new TreeSet<>();
+      for (int line = 1; line <= source.split("\n").length; line++) {
+        changed.add(line);
+      }
+      return runOn("A.java", changed, source, mutations);
+    }
+
+    /**
+     * Reads a run whose only source is the given file of package com.x, with the given text, whose
+     * changed lines with bytecode are the given ones.
+     */
+    private PitestSurvivors runOn(
+        String fileName, Set<Integer> changed, String source, String... mutations)
+        throws IOException {
+      Path sources = repository.resolve("src");
+      Files.createDirectories(sources.resolve("com/x"));
+      Files.writeString(sources.resolve("com/x/" + fileName), source);
+      return PitestSurvivors.read(
+          "against origin/master (abc), all tests",
+          mutantsFile(mutations).toFile(),
+          repository.toFile(),
+          List.of(sources.toFile()),
+          Map.of(),
+          Map.of("com/x/" + fileName, changed),
+          Map.of("com/x/" + fileName, changed));
+    }
+
+    @Test
+    void aKilledMutantKeepsItsNumberSoTheLiveOneKeepsItsId() throws IOException {
+      assertEquals(
+          SCOPE
+              + "  2 mutants on 1 of 1 changed line: 1 killed, 1 survived, 0 not reached by any test;"
+              + " 1 of the live ones acknowledged as equivalent\n"
+              + "\n"
+              + "Live mutants acknowledged as equivalent:\n"
+              + "\n"
+              + "  src/com/x/A.java\n"
+              + "    1: x();\n"
+              + "        survived: replaced math, in m [MathMutator#2]\n"
+              + "          reason: why",
+          runOn(
+                  "x(); // mutant: equivalent MathMutator#2 -- why\n",
+                  mutation("KILLED", "A", "A.java", 1, "MathMutator", 3, "replaced math"),
+                  mutation("SURVIVED", "A", "A.java", 1, "MathMutator", 7, "replaced math"))
+              .render(DiffCoverageReport.Limits.NONE, List.of()));
+    }
+
+    @Test
+    void aMutantNoTestReachesIsAcknowledgedAsASurvivorIs() throws IOException {
+      assertEquals(
+          SCOPE
+              + "  1 mutant on 1 of 1 changed line: 0 killed, 0 survived, 1 not reached by any test;"
+              + " 1 of the live ones acknowledged as equivalent\n"
+              + "\n"
+              + PitestSurvivors.NOTHING_REACHED
+              + "\n\n"
+              + "Live mutants acknowledged as equivalent:\n"
+              + "\n"
+              + "  src/com/x/A.java\n"
+              + "    1: x();\n"
+              + "        no test reaches it: replaced math, in m [MathMutator]\n"
+              + "          reason: why",
+          runOn(
+                  "x(); // mutant: equivalent MathMutator -- why\n",
+                  mutation("NO_COVERAGE", "A", "A.java", 1, "MathMutator", 0, "replaced math"))
+              .render(DiffCoverageReport.Limits.NONE, List.of()));
+    }
+
+    @Test
+    void aMarkerWithOneIdThatNamesNoMutantIsListedAndItsOtherIdsStillAcknowledge()
+        throws IOException {
+      assertEquals(
+          SCOPE
+              + "  1 mutant on 1 of 1 changed line: 0 killed, 1 survived, 0 not reached by any test;"
+              + " 1 of the live ones acknowledged as equivalent\n"
+              + "\n"
+              + "Markers to correct:\n"
+              + "\n"
+              + "  src/com/x/A.java\n"
+              + "    1: x();\n"
+              + "        VoidMethodCallMutator: no mutant on the line has this id\n"
+              + "        the line has MathMutator (survived)\n"
+              + "\n"
+              + PitestSurvivors.STALE_MARKERS
+              + "\n\n"
+              + "Live mutants acknowledged as equivalent:\n"
+              + "\n"
+              + "  src/com/x/A.java\n"
+              + "    1: x();\n"
+              + "        survived: replaced math, in m [MathMutator]\n"
+              + "          reason: why",
+          runOn(
+                  "x(); // mutant: equivalent MathMutator, VoidMethodCallMutator -- why\n",
+                  mutation("SURVIVED", "A", "A.java", 1, "MathMutator", 0, "replaced math"))
+              .render(DiffCoverageReport.Limits.NONE, List.of()));
+    }
+
+    @Test
+    void aMarkerOnALineTheChangeLeavesIsNotRead() throws IOException {
+      assertEquals(
+          SCOPE
+              + "  no mutant: PIT generated none on the 1 changed line\n\n"
+              + PitestSurvivors.AVOIDED_CALLS,
+          runOn("A.java", Set.of(2), "x(); // mutant: equivalent MathMutator -- why\ny();\n")
+              .render(DiffCoverageReport.Limits.NONE, List.of()));
+    }
+
+    @Test
+    void aKotlinFileIsReadByTheRulesOfKotlin() throws IOException {
+      // Kotlin block comments nest, so the comment ends at the second close and the marker after
+      // it counts; read as Java, the quote after the first close would open a string.
+      assertEquals(
+          SCOPE
+              + "  1 mutant on 1 of 1 changed line: 0 killed, 1 survived, 0 not reached by any test;"
+              + " 1 of the live ones acknowledged as equivalent\n"
+              + "\n"
+              + "Live mutants acknowledged as equivalent:\n"
+              + "\n"
+              + "  src/com/x/A.kt\n"
+              + "    1: /* a /* b */ \" */ x()\n"
+              + "        survived: replaced math, in m [MathMutator]\n"
+              + "          reason: why",
+          runOn(
+                  "A.kt",
+                  Set.of(1),
+                  "/* a /* b */ \" */ x() // mutant: equivalent MathMutator -- why\n",
+                  mutation("SURVIVED", "A", "A.kt", 1, "MathMutator", 0, "replaced math"))
+              .render(DiffCoverageReport.Limits.NONE, List.of()));
+    }
+
+    @Test
+    void anAcknowledgedMutantLeavesTheListOfWorkAndStaysInTheCounts() throws IOException {
+      assertEquals(
+          SCOPE
+              + "  3 mutants on 1 of 1 changed line: 0 killed, 3 survived, 0 not reached by any test;"
+              + " 1 of the live ones acknowledged as equivalent\n"
+              + "  ordered by live mutants per file, then by line\n"
+              + "\n"
+              + "  src/com/x/A.java\n"
+              + "    1: if (a || b) {\n"
+              + "        survived: removed conditional, in m [RemoveConditionalMutator_EQUAL_ELSE#2]\n"
+              + "        survived: negated conditional, in m [NegateConditionalsMutator]\n"
+              + "        reached by 1 test:\n"
+              + "          T.t1\n"
+              + "\n"
+              + "Live mutants on 1 line in 1 file."
+              + LIVE_FOOTER
+              + "\n\n"
+              + "Live mutants acknowledged as equivalent:\n"
+              + "\n"
+              + "  src/com/x/A.java\n"
+              + "    1: if (a || b) {\n"
+              + "        survived: removed conditional, in m [RemoveConditionalMutator_EQUAL_ELSE#1]\n"
+              + "          reason: a is checked before",
+          runOn(
+                  "if (a || b) { // mutant: equivalent RemoveConditionalMutator_EQUAL_ELSE#1 --"
+                      + " a is checked before\n",
+                  mutation(
+                      "SURVIVED", "A", "A.java", 1, "RemoveConditionalMutator_EQUAL_ELSE", 6,
+                      "removed conditional", "T.t1"),
+                  mutation(
+                      "SURVIVED", "A", "A.java", 1, "RemoveConditionalMutator_EQUAL_ELSE", 4,
+                      "removed conditional", "T.t2"),
+                  mutation(
+                      "SURVIVED", "A", "A.java", 1, "NegateConditionalsMutator", 4,
+                      "negated conditional", "T.t1"))
+              .render(DiffCoverageReport.Limits.NONE, List.of()),
+          "#1 is the mutant of the lower instruction index whatever the order PIT reports them in,"
+              + " and only the live mutants left in the list name the tests that reach them");
+    }
+
+    @Test
+    void whereEveryLiveMutantIsAcknowledgedTheReportAsksForNothing() throws IOException {
+      assertEquals(
+          SCOPE
+              + "  1 mutant on 1 of 1 changed line: 0 killed, 1 survived, 0 not reached by any test;"
+              + " 1 of the live ones acknowledged as equivalent\n"
+              + "\n"
+              + "Live mutants acknowledged as equivalent:\n"
+              + "\n"
+              + "  src/com/x/A.java\n"
+              + "    1: x();\n"
+              + "        survived: replaced math, in m [MathMutator]\n"
+              + "          reason: why",
+          runOn(
+                  "x(); // mutant: equivalent MathMutator -- why\n",
+                  mutation("SURVIVED", "A", "A.java", 1, "MathMutator", 0, "replaced math"))
+              .render(DiffCoverageReport.Limits.NONE, List.of()));
+    }
+
+    @Test
+    void numbersFollowTheMethodItsDescriptorTheClassAndTheIndexNotTheOrderPitReports()
+        throws IOException {
+      // Each pair of rows differs in one key, PIT reports the row that sorts second first, and the
+      // descriptions sort the other way, so only the key under test can give the expected numbers.
+      assertEquals(
+          SCOPE
+              + "  8 mutants on 4 of 4 changed lines: 0 killed, 8 survived, 0 not reached by any test\n"
+              + "  ordered by live mutants per file, then by line\n"
+              + "\n"
+              + "  src/com/x/A.java\n"
+              + "    1: by method\n"
+              + "        survived: a, in m [MathMutator#2]\n"
+              + "        survived: b, in a lambda in m [MathMutator#1]\n"
+              + "    2: by descriptor\n"
+              + "        survived: a, in m [MathMutator#2]\n"
+              + "        survived: b, in m [MathMutator#1]\n"
+              + "    3: by class\n"
+              + "        survived: a, in m [MathMutator#2]\n"
+              + "        survived: b, in m [MathMutator#1]\n"
+              + "    4: by index\n"
+              + "        survived: a, in m [MathMutator#2]\n"
+              + "        survived: b, in m [MathMutator#1]\n"
+              + "\n"
+              + "Live mutants on 4 lines in 1 file."
+              + LIVE_FOOTER,
+          runOn(
+                  "by method\nby descriptor\nby class\nby index\n",
+                  row("SURVIVED", "A", "m", "()V", 1, "MathMutator", 0, "a"),
+                  row("SURVIVED", "A", "lambda$m$0", "()V", 1, "MathMutator", 0, "b"),
+                  row("SURVIVED", "A", "m", "(J)V", 2, "MathMutator", 0, "a"),
+                  row("SURVIVED", "A", "m", "(I)V", 2, "MathMutator", 0, "b"),
+                  row("SURVIVED", "A$B", "m", "()V", 3, "MathMutator", 0, "a"),
+                  row("SURVIVED", "A", "m", "()V", 3, "MathMutator", 0, "b"),
+                  row("SURVIVED", "A", "m", "()V", 4, "MathMutator", 7, "a"),
+                  row("SURVIVED", "A", "m", "()V", 4, "MathMutator", 3, "b"))
+              .render(DiffCoverageReport.Limits.NONE, List.of()));
+    }
+
+    @Test
+    void aMarkerThatAcknowledgesNoLiveMutantIsListedWithTheIdsOfItsLine() throws IOException {
+      assertEquals(
+          SCOPE
+              + "  8 mutants on 6 of 7 changed lines: 2 killed (1 timed out), 5 survived,"
+              + " 0 not reached by any test, 1 NON_VIABLE;"
+              + " 1 of the live ones acknowledged as equivalent\n"
+              + "  ordered by live mutants per file, then by line\n"
+              + "\n"
+              + "  src/com/x/A.java\n"
+              + "    1: x();\n"
+              + "        survived: removed conditional, in m [RemoveConditionalMutator_EQUAL_ELSE#1]\n"
+              + "        survived: removed conditional, in m [RemoveConditionalMutator_EQUAL_ELSE#2]\n"
+              + "    3: z();\n"
+              + "        survived: replaced math, in m [MathMutator]\n"
+              + "    7: t();\n"
+              + "        survived: replaced math, in m [MathMutator]\n"
+              + "\n"
+              + "Live mutants on 3 lines in 1 file."
+              + LIVE_FOOTER
+              + "\n\n"
+              + "Markers to correct:\n"
+              + "\n"
+              + "  src/com/x/A.java\n"
+              + "    1: x();\n"
+              + "        RemoveConditionalMutator_EQUAL_ELSE: no mutant on the line has this id\n"
+              + "        the line has RemoveConditionalMutator_EQUAL_ELSE#1 (survived),"
+              + " RemoveConditionalMutator_EQUAL_ELSE#2 (survived)\n"
+              + "    2: y();\n"
+              + "        the marker names no mutant or gives no reason; write it as"
+              + " // mutant: equivalent <id> -- <reason>\n"
+              + "        VoidMethodCallMutator: the tests kill this mutant, so it is not equivalent\n"
+              + "        the line has VoidMethodCallMutator (killed)\n"
+              + "    3: z();\n"
+              + "        the marker names no mutant or gives no reason; write it as"
+              + " // mutant: equivalent <id> -- <reason>\n"
+              + "        the line has MathMutator (survived)\n"
+              + "    4: w();\n"
+              + "        MathMutator: no mutant on the line has this id\n"
+              + "        PIT generated no mutant on the line\n"
+              + "    6: u();\n"
+              + "        MathMutator: PIT reports this mutant as TIMED_OUT\n"
+              + "        NegateConditionalsMutator: PIT reports this mutant as NON_VIABLE\n"
+              + "        the line has MathMutator (timed_out), NegateConditionalsMutator (non_viable)\n"
+              + "\n"
+              + PitestSurvivors.STALE_MARKERS
+              + "\n\n"
+              + "Live mutants acknowledged as equivalent:\n"
+              + "\n"
+              + "  src/com/x/A.java\n"
+              + "    5: v();\n"
+              + "        survived: replaced math, in m [MathMutator]\n"
+              + "          reason: still holds"
+              + "\n\n"
+              + PitestSurvivors.AVOIDED_CALLS,
+          runOn(
+                  "x(); // mutant: equivalent RemoveConditionalMutator_EQUAL_ELSE -- one of two\n"
+                      + "y(); /* mutant: equivalent */ // mutant: equivalent VoidMethodCallMutator"
+                      + " -- was untested\n"
+                      + "z(); // mutant: equivalent\n"
+                      + "w(); // mutant: equivalent MathMutator -- gone\n"
+                      + "v(); // mutant: equivalent MathMutator -- still holds\n"
+                      + "u(); // mutant: equivalent MathMutator, NegateConditionalsMutator -- slow\n"
+                      + "t();\n",
+                  mutation(
+                      "SURVIVED", "A", "A.java", 1, "RemoveConditionalMutator_EQUAL_ELSE", 4,
+                      "removed conditional"),
+                  mutation(
+                      "SURVIVED", "A", "A.java", 1, "RemoveConditionalMutator_EQUAL_ELSE", 6,
+                      "removed conditional"),
+                  mutation("KILLED", "A", "A.java", 2, "VoidMethodCallMutator", 0, "removed call"),
+                  mutation("SURVIVED", "A", "A.java", 3, "MathMutator", 0, "replaced math"),
+                  mutation("SURVIVED", "A", "A.java", 5, "MathMutator", 0, "replaced math"),
+                  mutation("TIMED_OUT", "A", "A.java", 6, "MathMutator", 0, "replaced math"),
+                  mutation(
+                      "NON_VIABLE", "A", "A.java", 6, "NegateConditionalsMutator", 0,
+                      "negated conditional"),
+                  mutation("SURVIVED", "A", "A.java", 7, "MathMutator", 0, "replaced math"))
+              .render(DiffCoverageReport.Limits.NONE, List.of()));
+    }
+
+    @Test
+    void theConsoleLimitsHoldAcrossTheLiveListTheMarkersAndTheAcknowledgedMutants()
+        throws IOException {
+      assertEquals(
+          SCOPE
+              + "  3 mutants on 3 of 3 changed lines: 1 killed, 2 survived, 0 not reached by any test;"
+              + " 1 of the live ones acknowledged as equivalent\n"
+              + "  ordered by live mutants per file, then by line\n"
+              + "\n"
+              + "  src/com/x/A.java\n"
+              + "    1: x();\n"
+              + "        survived: replaced math, in m [MathMutator]\n"
+              + "\n"
+              + "Live mutants on 1 line in 1 file."
+              + LIVE_FOOTER
+              + "\n\n"
+              + "Markers to correct:\n"
+              + "\n"
+              + "  1 more file\n"
+              + "\n"
+              + PitestSurvivors.STALE_MARKERS
+              + "\n\n"
+              + "Live mutants acknowledged as equivalent:\n"
+              + "\n"
+              + "  1 more file",
+          runOn(
+                  "x();\n"
+                      + "y(); // mutant: equivalent VoidMethodCallMutator -- was untested\n"
+                      + "v(); // mutant: equivalent MathMutator -- still holds\n",
+                  mutation("SURVIVED", "A", "A.java", 1, "MathMutator", 0, "replaced math"),
+                  mutation("KILLED", "A", "A.java", 2, "VoidMethodCallMutator", 0, "removed call"),
+                  mutation("SURVIVED", "A", "A.java", 3, "MathMutator", 0, "replaced math"))
+              .render(new DiffCoverageReport.Limits(10, 10, 1), List.of()));
+    }
   }
 
   @Nested

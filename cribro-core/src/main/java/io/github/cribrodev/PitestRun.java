@@ -349,6 +349,7 @@ public final class PitestRun {
             repository,
             sourceDirs,
             ChangedLinesFile.readPaths(changedLines.toPath()),
+            ChangedLinesFile.read(changedLines.toPath()),
             withBytecode.isFile() ? ChangedLinesFile.read(withBytecode.toPath()) : null);
     return report.writeAndRender(
         repository,

@@ -80,8 +80,24 @@ PIT changes one instruction at a time on the changed lines and runs the tests ag
 survives marks a changed line whose behavior no test asserts. For each live mutant, decide which case it is:
 
 - the tests miss behavior the change defines: add or strengthen a test next to the tests the report names for that line;
-- no caller can observe the difference: the mutant is equivalent, so say so in the pull request;
+- no caller can observe the difference: the mutant is equivalent, so mark it on its line and say so in the pull request;
 - you cannot tell: report it as unresolved.
+
+The report ends each mutant with its id in brackets, such as `[RemoveConditionalMutator_EQUAL_ELSE#2]`: the PIT mutator,
+with a number where the mutator made more than one mutant on the line. The number counts them by method and, within a
+method, in bytecode order, so on `a || b` the mutant of `a` comes first. Record an equivalent mutant on its line with
+`// mutant: equivalent <id> -- <why no caller can observe it>`, where `<id>` is the text in the brackets, or with
+`/* ... */` where the line goes on after it; several ids are separated by commas. A marker inside a string literal does not
+count. The mutant leaves the list of live mutants and stays in the counts, and the report lists it under `Live mutants
+acknowledged as equivalent` with the reason every time the line is changed again; `survivors.txt` holds the whole list
+when the console cuts it. The number depends on the other mutants the same mutator makes on the line, so when the line
+changes, check that each acknowledged id still names the mutant its reason is about.
+
+A marker is read only on a changed line. A marker that does not parse, or that has an id naming no mutant of its line or
+a mutant that is not live (the tests killed it, or PIT gave it another status, such as `NON_VIABLE`), is listed under
+`Markers to correct`, followed by every id the line has and its status: the code or the tests changed after the verdict,
+so judge the line again. A marker that names a mutator of a stronger group, such as `RemoveConditionalMutator_*`, names
+nothing in a run with `DEFAULTS`.
 
 The report opens with the number of mutants and of the changed lines with bytecode that carry one, such as `8 mutants
 on 7 of 24 changed lines`. Mutation testing checks nothing on the other changed lines, whatever their coverage. A

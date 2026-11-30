@@ -157,7 +157,7 @@ class PitestRunTest {
     Files.createDirectories(reportDir);
     Files.writeString(
         reportDir.resolve("mutants.tsv"),
-        "SURVIVED\tdemo.math.CalcKt\ttwo\tCalc.kt\t3\treplaced int return with 0"
+        "SURVIVED\tdemo.math.CalcKt\ttwo\t()I\tCalc.kt\t3\tPrimitiveReturnsMutator\t0\treplaced int return with 0"
             + " for demo/math/CalcKt::two\n");
 
     String report =

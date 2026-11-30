@@ -26,11 +26,14 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.NavigableSet;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.function.BiConsumer;
+import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -50,6 +53,11 @@ import java.util.stream.Collectors;
  * A parameterized or dynamic test counts as one test, and its name lists the invocations that
  * reach the line, such as {@code CoreQuidemTest.test[1-3, 33]}. The mutants and their tests come
  * from the {@link MutantsFile} the PIT listener writes.
+ *
+ * <p>A live mutant that an {@link EquivalentMarkers equivalent marker} on its changed line names is
+ * counted as it is and listed apart, with the reason, rather than among the live mutants. A marker
+ * on a changed line that does not parse, or has an id that names no live mutant of the line, is
+ * listed too.
  */
 public final class PitestSurvivors {
 
@@ -64,7 +72,8 @@ public final class PitestSurvivors {
           + "  - the tests miss behavior the change defines: add or strengthen a test,"
           + " next to the tests named for its line\n"
           + "  - no caller can observe the difference, so the mutant is equivalent:"
-          + " say so in the pull request\n"
+          + " add // mutant: equivalent <id> -- <reason> to its line, where <id> is the text in"
+          + " brackets after the mutant, and say so in the pull request\n"
           + "  - you cannot tell: report it as unresolved";
 
   /**
@@ -77,6 +86,18 @@ public final class PitestSurvivors {
       "No test reached any of the changed lines. Either no test of this module exercises this code,"
           + " or the tests that do failed under PIT, which leaves them out silently; pit.log beside"
           + " the report names each test that failed.";
+
+  /**
+   * What the reader of a report with a marker to correct does with it.
+   *
+   * <p>A marker records a verdict on the code its line held when the marker was written, so a
+   * marker the run cannot match asks for the line to be judged again rather than for the marker to
+   * be deleted unread.
+   */
+  static final String STALE_MARKERS =
+      "For each marker listed, judge the mutants of its line again against the code as it is now:"
+          + " correct an id that names no mutant, remove an id whose mutant is not live, and complete"
+          + " a marker that does not parse.";
 
   /**
    * Why a changed line can have no mutant, for a reader who expected one.
@@ -97,15 +118,26 @@ public final class PitestSurvivors {
   private static final class Mutant {
     private final String description;
     private final String method;
+    private final String id;
+    private final String reason;
     private final Map<String, NavigableSet<List<Integer>>> tests;
 
     /**
+     * @param id the id that names the mutant in a marker, as {@link PitestSurvivors#ids} returns it
+     * @param reason the reason the marker on its line gives, or null where no marker names it
      * @param tests the short name of each test that reaches the mutant, with the invocations of
      *     it PIT named; the set is empty for a test PIT names with no invocation
      */
-    Mutant(String description, String method, Map<String, NavigableSet<List<Integer>>> tests) {
+    Mutant(
+        String description,
+        String method,
+        String id,
+        String reason,
+        Map<String, NavigableSet<List<Integer>>> tests) {
       this.description = description;
       this.method = method;
+      this.id = id;
+      this.reason = reason;
       this.tests = tests;
     }
 
@@ -117,26 +149,43 @@ public final class PitestSurvivors {
       return method;
     }
 
+    String id() {
+      return id;
+    }
+
+    String reason() {
+      return reason;
+    }
+
     Map<String, NavigableSet<List<Integer>>> tests() {
       return tests;
     }
   }
 
-  /** The live mutants of one source line, and the tests that reach it. */
+  /**
+   * One changed line of the report: its live mutants and the tests that reach them, the live
+   * mutants a marker acknowledges, and what is wrong with the markers on it.
+   */
   private static final class Line {
     private final int number;
     private final String source;
     private final List<Mutant> mutants;
+    private final List<Mutant> acknowledged;
+    private final List<String> markerProblems;
     private final Map<String, NavigableSet<List<Integer>>> tests;
 
     Line(
         int number,
         String source,
         List<Mutant> mutants,
+        List<Mutant> acknowledged,
+        List<String> markerProblems,
         Map<String, NavigableSet<List<Integer>>> tests) {
       this.number = number;
       this.source = source;
       this.mutants = mutants;
+      this.acknowledged = acknowledged;
+      this.markerProblems = markerProblems;
       this.tests = tests;
     }
 
@@ -148,16 +197,26 @@ public final class PitestSurvivors {
       return source;
     }
 
+    /** Returns the live mutants no marker acknowledges. */
     List<Mutant> mutants() {
       return mutants;
     }
 
+    List<Mutant> acknowledged() {
+      return acknowledged;
+    }
+
+    List<String> markerProblems() {
+      return markerProblems;
+    }
+
+    /** Returns the tests that reach the mutants {@link #mutants()} returns. */
     Map<String, NavigableSet<List<Integer>>> tests() {
       return tests;
     }
   }
 
-  /** The live mutants of one source file. */
+  /** The lines of one source file that one part of the report lists. */
   private static final class FileMutants {
     private final String path;
     private final List<Line> lines;
@@ -177,6 +236,7 @@ public final class PitestSurvivors {
       return lines;
     }
 
+    /** Returns the number of live mutants no marker acknowledges. */
     int mutantCount() {
       return mutantCount;
     }
@@ -188,12 +248,20 @@ public final class PitestSurvivors {
   private final int total;
   private final int mutatedLines;
   private final int linesWithBytecode;
+  private final int acknowledgedCount;
   private final List<FileMutants> files;
+  private final List<FileMutants> acknowledgedFiles;
+  private final List<FileMutants> markerProblemFiles;
 
   /**
    * @param mutatedLines the number of changed lines that carry at least one mutant
    * @param linesWithBytecode the number of changed lines with bytecode, or -1 where the run did not
    *     record them
+   * @param files the files with live mutants no marker acknowledges, each with those lines alone
+   * @param acknowledgedFiles the files with live mutants a marker acknowledges, each with those
+   *     lines alone
+   * @param markerProblemFiles the files with a marker that acknowledges no live mutant, each with
+   *     those lines alone
    */
   private PitestSurvivors(
       String scope,
@@ -202,7 +270,9 @@ public final class PitestSurvivors {
       int total,
       int mutatedLines,
       int linesWithBytecode,
-      List<FileMutants> files) {
+      List<FileMutants> files,
+      List<FileMutants> acknowledgedFiles,
+      List<FileMutants> markerProblemFiles) {
     this.scope = scope;
     this.testOrder = testOrder;
     this.statusCounts = statusCounts;
@@ -210,6 +280,13 @@ public final class PitestSurvivors {
     this.mutatedLines = mutatedLines;
     this.linesWithBytecode = linesWithBytecode;
     this.files = files;
+    this.acknowledgedFiles = acknowledgedFiles;
+    this.markerProblemFiles = markerProblemFiles;
+    this.acknowledgedCount =
+        acknowledgedFiles.stream()
+            .flatMap(file -> file.lines().stream())
+            .mapToInt(line -> line.acknowledged().size())
+            .sum();
   }
 
   /**
@@ -224,6 +301,9 @@ public final class PitestSurvivors {
    * @param paths the repository-relative path of each changed file, keyed by {@link
    *     SourceFileKey}, as the {@link ChangedLinesFile} of the run records them; a Kotlin file may
    *     lie in a directory that does not follow its package, so its key alone finds no file
+   * @param changedLines the changed lines, keyed by {@link SourceFileKey}, as the {@link
+   *     ChangedLinesFile} of the run records them; a {@code mutant: equivalent} marker is read on
+   *     these lines and on the lines that carry a mutant
    * @param linesWithBytecode the changed lines with bytecode that hold code, as {@link
    *     CodeLines#holdsCode} decides, keyed by {@link SourceFileKey}, as the run records them in
    *     the file {@link ChangedLinesFile#WITH_BYTECODE} names, or null
@@ -236,6 +316,7 @@ public final class PitestSurvivors {
       File repository,
       List<File> sourceRoots,
       Map<String, String> paths,
+      Map<String, ? extends Set<Integer>> changedLines,
       Map<String, ? extends Set<Integer>> linesWithBytecode)
       throws IOException {
     Set<String> withBytecode = new HashSet<>();
@@ -243,23 +324,12 @@ public final class PitestSurvivors {
       linesWithBytecode.forEach(
           (key, lines) -> lines.forEach(line -> withBytecode.add(key + ":" + line)));
     }
-    if (!mutantsFile.isFile()) {
-      return new PitestSurvivors(
-          scope,
-          Comparator.naturalOrder(),
-          new LinkedHashMap<>(),
-          0,
-          0,
-          linesWithBytecode == null ? -1 : withBytecode.size(),
-          new ArrayList<>());
-    }
-    List<MutantsFile.Mutant> reported = MutantsFile.read(mutantsFile.toPath());
+    List<MutantsFile.Mutant> reported =
+        mutantsFile.isFile() ? MutantsFile.read(mutantsFile.toPath()) : List.of();
     Set<String> mutated = new HashSet<>();
     Map<String, Integer> statusCounts = new LinkedHashMap<>();
-    Map<String, TreeMap<Integer, List<Mutant>>> byFile = new HashMap<>();
-    // Every mutant of a line names the tests that reach the line, so the same test names repeat
-    // once per mutant, and each is shortened once.
-    Map<String, TestName> shortTestNames = new HashMap<>();
+    // Every mutant of the run, whatever its status, since a marker may name a killed one.
+    Map<String, TreeMap<Integer, List<MutantsFile.Mutant>>> byFile = new HashMap<>();
     for (MutantsFile.Mutant mutant : reported) {
       statusCounts.merge(mutant.status(), 1, Integer::sum);
       int packageEnd = mutant.mutatedClass().lastIndexOf('.');
@@ -268,29 +338,26 @@ public final class PitestSurvivors {
               packageEnd < 0 ? "" : mutant.mutatedClass().substring(0, packageEnd).replace('.', '/'),
               mutant.sourceFile());
       mutated.add(relative + ":" + mutant.lineNumber());
-      if (!isLive(mutant.status())) {
-        continue;
-      }
-      Map<String, NavigableSet<List<Integer>>> tests = new TreeMap<>();
-      for (String test : mutant.tests()) {
-        TestName name = shortTestNames.computeIfAbsent(test, PitestSurvivors::shortTestName);
-        NavigableSet<List<Integer>> invocations =
-            tests.computeIfAbsent(name.name(), unused -> new TreeSet<>(INVOCATION_ORDER));
-        if (!name.invocation().isEmpty()) {
-          invocations.add(name.invocation());
-        }
-      }
-      String description =
-          (mutant.status().equals("NO_COVERAGE") ? "no test reaches it: " : "survived: ")
-              + DESCRIPTION_SUFFIX.matcher(mutant.description()).replaceFirst("");
       byFile
           .computeIfAbsent(relative, unused -> new TreeMap<>())
           .computeIfAbsent(mutant.lineNumber(), unused -> new ArrayList<>())
-          .add(new Mutant(description, readableMethod(mutant.method()), tests));
+          .add(mutant);
     }
+    // A marker on a changed line that carries no mutant names no mutant, and the report says so.
+    changedLines.forEach(
+        (key, lines) -> {
+          TreeMap<Integer, List<MutantsFile.Mutant>> file =
+              byFile.computeIfAbsent(key, unused -> new TreeMap<>());
+          lines.forEach(line -> file.computeIfAbsent(line, unused -> new ArrayList<>()));
+        });
+    // Every mutant of a line names the tests that reach the line, so the same test names repeat
+    // once per mutant, and each is shortened once.
+    Map<String, TestName> shortTestNames = new HashMap<>();
     SourceLines sourceLines = SourceLines.under(repository);
     List<FileMutants> files = new ArrayList<>();
-    for (Map.Entry<String, TreeMap<Integer, List<Mutant>>> file : byFile.entrySet()) {
+    List<FileMutants> acknowledgedFiles = new ArrayList<>();
+    List<FileMutants> markerProblemFiles = new ArrayList<>();
+    for (Map.Entry<String, TreeMap<Integer, List<MutantsFile.Mutant>>> file : byFile.entrySet()) {
       String known = paths.get(file.getKey());
       File source =
           known != null && new File(repository, known).isFile()
@@ -298,38 +365,39 @@ public final class PitestSurvivors {
               : locate(sourceRoots, file.getKey());
       String path =
           source == null ? file.getKey() : SourceLines.relativize(repository, source);
+      List<EquivalentMarkers> markers =
+          EquivalentMarkers.parse(
+              source == null ? List.of() : sourceLines.lines(path),
+              path.endsWith(".kt"));
       List<Line> lines = new ArrayList<>();
-      for (Map.Entry<Integer, List<Mutant>> line : file.getValue().entrySet()) {
+      for (Map.Entry<Integer, List<MutantsFile.Mutant>> line : file.getValue().entrySet()) {
         int number = line.getKey();
-        Map<String, NavigableSet<List<Integer>>> tests = new TreeMap<>();
-        for (Mutant mutant : line.getValue()) {
-          mutant
-              .tests()
-              .forEach(
-                  (name, invocations) ->
-                      tests
-                          .computeIfAbsent(name, unused -> new TreeSet<>(INVOCATION_ORDER))
-                          .addAll(invocations));
-        }
-        lines.add(
-            new Line(
+        Line read =
+            readLine(
                 number,
-                source == null ? "" : sourceLines.get(path, number).trim(),
+                number >= 1 && number <= markers.size()
+                    ? markers.get(number - 1)
+                    : EquivalentMarkers.parse("", false),
                 line.getValue(),
-                tests));
+                shortTestNames);
+        if (read != null) {
+          lines.add(read);
+        }
       }
-      files.add(new FileMutants(path, lines));
+      addLines(files, path, lines, line -> !line.mutants().isEmpty());
+      addLines(acknowledgedFiles, path, lines, line -> !line.acknowledged().isEmpty());
+      addLines(markerProblemFiles, path, lines, line -> !line.markerProblems().isEmpty());
     }
-    files.sort(
-        Comparator.comparingInt(FileMutants::mutantCount)
-            .reversed()
-            .thenComparing(FileMutants::path));
+    Comparator<FileMutants> byPath = Comparator.comparing(FileMutants::path);
+    files.sort(Comparator.comparingInt(FileMutants::mutantCount).reversed().thenComparing(byPath));
+    acknowledgedFiles.sort(byPath);
+    markerProblemFiles.sort(byPath);
     // A line most of the suite reaches is reached by tests unrelated to the change, so the tests
     // named for it are the ones that reach the most live mutants of the whole report.
     Map<String, Integer> liveMutantsReached = new HashMap<>();
-    for (TreeMap<Integer, List<Mutant>> lines : byFile.values()) {
-      for (List<Mutant> mutants : lines.values()) {
-        for (Mutant mutant : mutants) {
+    for (FileMutants file : files) {
+      for (Line line : file.lines()) {
+        for (Mutant mutant : line.mutants()) {
           mutant.tests().keySet().forEach(test -> liveMutantsReached.merge(test, 1, Integer::sum));
         }
       }
@@ -348,8 +416,159 @@ public final class PitestSurvivors {
         reported.size(),
         mutated.size(),
         linesWithBytecode == null ? -1 : withBytecode.size(),
-        files);
+        files,
+        acknowledgedFiles,
+        markerProblemFiles);
   }
+
+  /**
+   * Returns one line of the report, or null where the line has no live mutant and no marker.
+   *
+   * @param markers the markers of the line, read from the working tree, and none where the working
+   *     tree cannot show the line
+   * @param mutants every mutant PIT reported on the line, whatever its status
+   */
+  private static Line readLine(
+      int number,
+      EquivalentMarkers markers,
+      List<MutantsFile.Mutant> mutants,
+      Map<String, TestName> shortTestNames) {
+    Map<MutantsFile.Mutant, String> ids = ids(mutants);
+    Map<String, MutantsFile.Mutant> byId = new HashMap<>();
+    ids.forEach((mutant, id) -> byId.put(id, mutant));
+    List<Mutant> live = new ArrayList<>();
+    List<Mutant> acknowledged = new ArrayList<>();
+    for (MutantsFile.Mutant mutant : mutants) {
+      if (!isLive(mutant.status())) {
+        continue;
+      }
+      String id = ids.get(mutant);
+      String reason = markers.reasons().get(id);
+      Mutant row =
+          new Mutant(
+              (mutant.status().equals("NO_COVERAGE") ? "no test reaches it: " : "survived: ")
+                  + DESCRIPTION_SUFFIX.matcher(mutant.description()).replaceFirst(""),
+              readableMethod(mutant.method()),
+              id,
+              reason,
+              tests(mutant, shortTestNames));
+      (reason == null ? live : acknowledged).add(row);
+    }
+    List<String> problems = new ArrayList<>(markers.problems());
+    for (String id : markers.reasons().keySet()) {
+      MutantsFile.Mutant named = byId.get(id);
+      if (named == null) {
+        problems.add(id + ": no mutant on the line has this id");
+      } else if (named.status().equals("KILLED")) {
+        problems.add(id + ": the tests kill this mutant, so it is not equivalent");
+      } else if (!isLive(named.status())) {
+        problems.add(id + ": PIT reports this mutant as " + named.status());
+      }
+    }
+    if (!problems.isEmpty()) {
+      // The reader corrects the marker from the report alone, so the line's ids follow its
+      // problems, killed ones included, since the report lists those nowhere else.
+      problems.add(
+          ids.isEmpty()
+              ? "PIT generated no mutant on the line"
+              : "the line has "
+                  + ids.entrySet().stream()
+                      .map(
+                          entry ->
+                              entry.getValue()
+                                  + " ("
+                                  + entry.getKey().status().toLowerCase(Locale.ROOT)
+                                  + ")")
+                      .collect(Collectors.joining(", ")));
+    }
+    if (live.isEmpty() && acknowledged.isEmpty() && problems.isEmpty()) {
+      return null;
+    }
+    Map<String, NavigableSet<List<Integer>>> tests = new TreeMap<>();
+    for (Mutant mutant : live) {
+      mutant
+          .tests()
+          .forEach(
+              (name, invocations) ->
+                  tests
+                      .computeIfAbsent(name, unused -> new TreeSet<>(INVOCATION_ORDER))
+                      .addAll(invocations));
+    }
+    return new Line(number, markers.code(), live, acknowledged, problems, tests);
+  }
+
+  /**
+   * Returns the short name of each test PIT recorded as covering the mutant, with the invocations
+   * of it PIT named.
+   */
+  private static Map<String, NavigableSet<List<Integer>>> tests(
+      MutantsFile.Mutant mutant, Map<String, TestName> shortTestNames) {
+    Map<String, NavigableSet<List<Integer>>> tests = new TreeMap<>();
+    for (String test : mutant.tests()) {
+      TestName name = shortTestNames.computeIfAbsent(test, PitestSurvivors::shortTestName);
+      NavigableSet<List<Integer>> invocations =
+          tests.computeIfAbsent(name.name(), unused -> new TreeSet<>(INVOCATION_ORDER));
+      if (!name.invocation().isEmpty()) {
+        invocations.add(name.invocation());
+      }
+    }
+    return tests;
+  }
+
+  /** Adds a file with the lines that pass the filter, where any does. */
+  private static void addLines(
+      List<FileMutants> files, String path, List<Line> lines, Predicate<Line> filter) {
+    List<Line> kept = lines.stream().filter(filter).collect(Collectors.toList());
+    if (!kept.isEmpty()) {
+      files.add(new FileMutants(path, kept));
+    }
+  }
+
+  /**
+   * Returns the id of each mutant of one line: the simple name of its mutator, such as {@code
+   * RemoveConditionalMutator_EQUAL_ELSE}, followed by {@code #} and a number where the mutator
+   * made more than one mutant on the line.
+   *
+   * <p>The numbers count the mutants of that mutator from 1, by method name and descriptor, then by
+   * the class that declares the method, then by the first instruction each changes. javac emits the
+   * jumps of {@code a || b} in source order, so on such a line {@code #1} is a mutant of {@code a}
+   * and {@code #2} one of {@code b}. The numbers count mutants of every status, so an id stays the
+   * same when a test starts killing another mutant of the line. The map iterates in the order of
+   * the mutator names and then of the numbers.
+   */
+  static Map<MutantsFile.Mutant, String> ids(List<MutantsFile.Mutant> mutants) {
+    Map<String, List<MutantsFile.Mutant>> byMutator = new TreeMap<>();
+    for (MutantsFile.Mutant mutant : mutants) {
+      byMutator
+          .computeIfAbsent(simpleMutatorName(mutant.mutator()), unused -> new ArrayList<>())
+          .add(mutant);
+    }
+    // A mutant is a key by identity: the class does not override equals.
+    Map<MutantsFile.Mutant, String> ids = new LinkedHashMap<>();
+    byMutator.forEach(
+        (mutator, same) -> {
+          if (same.size() == 1) {
+            ids.put(same.get(0), mutator);
+            return;
+          }
+          same.sort(
+              Comparator.comparing(MutantsFile.Mutant::method)
+                  .thenComparing(MutantsFile.Mutant::methodDescriptor)
+                  .thenComparing(MutantsFile.Mutant::mutatedClass)
+                  .thenComparingInt(MutantsFile.Mutant::firstIndex)
+                  .thenComparing(MutantsFile.Mutant::description));
+          for (int i = 0; i < same.size(); i++) {
+            ids.put(same.get(i), mutator + "#" + (i + 1));
+          }
+        });
+    return ids;
+  }
+
+  /** Returns the mutator name without its package, as an id names it. */
+  private static String simpleMutatorName(String mutator) {
+    return mutator.substring(mutator.lastIndexOf('.') + 1);
+  }
+
 
   /**
    * Writes the whole report to a file and returns the text to print, cut to the limits.
@@ -427,6 +646,11 @@ public final class PitestSurvivors {
           .append(changedLines(linesWithBytecode >= 0 ? linesWithBytecode : mutatedLines))
           .append(": ")
           .append(counts());
+      if (acknowledgedCount > 0) {
+        out.append("; ")
+            .append(acknowledgedCount)
+            .append(" of the live ones acknowledged as equivalent");
+      }
     }
     int liveLines = files.stream().mapToInt(file -> file.lines().size()).sum();
     if (liveLines > 0) {
@@ -435,35 +659,9 @@ public final class PitestSurvivors {
     if (total > 0 && statusCounts.getOrDefault("NO_COVERAGE", 0) == total) {
       out.append("\n\n").append(NOTHING_REACHED);
     }
-    int filesLeft = limits.files;
-    int rowsLeft = limits.lines;
-    int filesShown = 0;
-    for (FileMutants file : files) {
-      if (filesLeft == 0 || rowsLeft == 0) {
-        break;
-      }
-      filesLeft--;
-      filesShown++;
-      out.append("\n\n  ").append(file.path());
-      int allowed = Math.min(limits.linesPerFile, rowsLeft);
-      int shown = 0;
-      for (Line line : file.lines()) {
-        if (shown == allowed) {
-          break;
-        }
-        shown++;
-        appendLine(out, line);
-      }
-      rowsLeft -= shown;
-      if (shown < file.lines().size()) {
-        int more = file.lines().size() - shown;
-        out.append("\n    ").append(more).append(more == 1 ? " more line" : " more lines");
-      }
-    }
-    if (filesShown < files.size()) {
-      int more = files.size() - filesShown;
-      out.append("\n\n  ").append(more).append(more == 1 ? " more file" : " more files");
-    }
+    // The console limits hold for the whole report, so the sections spend one budget in turn.
+    int[] budget = {limits.files, limits.lines};
+    appendFiles(out, files, limits.linesPerFile, budget, this::appendLine);
     if (liveLines > 0) {
       out.append("\n\nLive mutants on ")
           .append(liveLines)
@@ -473,6 +671,21 @@ public final class PitestSurvivors {
           .append(files.size() == 1 ? " file." : " files.")
           .append("\n\n")
           .append(WHAT_TO_DO);
+    }
+    if (!markerProblemFiles.isEmpty()) {
+      out.append("\n\nMarkers to correct:");
+      appendFiles(
+          out, markerProblemFiles, limits.linesPerFile, budget, PitestSurvivors::appendProblems);
+      out.append("\n\n").append(STALE_MARKERS);
+    }
+    if (!acknowledgedFiles.isEmpty()) {
+      out.append("\n\nLive mutants acknowledged as equivalent:");
+      appendFiles(
+          out,
+          acknowledgedFiles,
+          limits.linesPerFile,
+          budget,
+          PitestSurvivors::appendAcknowledged);
     }
     // The note explains a changed line with no mutant. Where the run did not record the lines with
     // bytecode, any changed line may lack one, so the note goes only with a report that already
@@ -537,10 +750,65 @@ public final class PitestSurvivors {
     return String.join(", ", parts);
   }
 
+  /**
+   * Appends the files of one section, as many as the budget allows.
+   *
+   * @param budget the files and the lines the console may still show, spent by this call
+   */
+  private static void appendFiles(
+      StringBuilder out,
+      List<FileMutants> files,
+      int linesPerFile,
+      int[] budget,
+      BiConsumer<StringBuilder, Line> lineWriter) {
+    int filesShown = 0;
+    for (FileMutants file : files) {
+      if (budget[0] == 0 || budget[1] == 0) {
+        break;
+      }
+      budget[0]--;
+      filesShown++;
+      out.append("\n\n  ").append(file.path());
+      int allowed = Math.min(linesPerFile, budget[1]);
+      int shown = 0;
+      for (Line line : file.lines()) {
+        if (shown == allowed) {
+          break;
+        }
+        shown++;
+        lineWriter.accept(out, line);
+      }
+      budget[1] -= shown;
+      if (shown < file.lines().size()) {
+        int more = file.lines().size() - shown;
+        out.append("\n    ").append(more).append(more == 1 ? " more line" : " more lines");
+      }
+    }
+    if (filesShown < files.size()) {
+      int more = files.size() - filesShown;
+      out.append("\n\n  ").append(more).append(more == 1 ? " more file" : " more files");
+    }
+  }
+
+  private static void appendProblems(StringBuilder out, Line line) {
+    out.append("\n    ").append(line.number()).append(": ").append(line.source());
+    for (String problem : line.markerProblems()) {
+      out.append("\n        ").append(problem);
+    }
+  }
+
+  private static void appendAcknowledged(StringBuilder out, Line line) {
+    out.append("\n    ").append(line.number()).append(": ").append(line.source());
+    for (Mutant mutant : line.acknowledged()) {
+      appendMutant(out, mutant);
+      out.append("\n          reason: ").append(mutant.reason());
+    }
+  }
+
   private void appendLine(StringBuilder out, Line line) {
     out.append("\n    ").append(line.number()).append(": ").append(line.source());
     for (Mutant mutant : line.mutants()) {
-      out.append("\n        ").append(mutant.description()).append(", in ").append(mutant.method());
+      appendMutant(out, mutant);
     }
     if (!line.tests().isEmpty()) {
       List<String> tests = new ArrayList<>(line.tests().keySet());
@@ -553,6 +821,16 @@ public final class PitestSurvivors {
         out.append("\n          ").append(test).append(invocations(line.tests().get(test)));
       }
     }
+  }
+
+  private static void appendMutant(StringBuilder out, Mutant mutant) {
+    out.append("\n        ")
+        .append(mutant.description())
+        .append(", in ")
+        .append(mutant.method())
+        .append(" [")
+        .append(mutant.id())
+        .append(']');
   }
 
   /** Returns the method name as a reader finds it in the source. */

@@ -75,8 +75,11 @@ public final class MutantsFileListenerFactory implements MutationResultListenerF
                       result.getStatus().name(),
                       details.getClassName().asJavaName(),
                       details.getMethod(),
+                      details.getId().getLocation().getMethodDesc(),
                       details.getFilename(),
                       details.getLineNumber(),
+                      details.getMutator(),
+                      details.getFirstIndex(),
                       details.getDescription(),
                       result.getCoveringTests())));
           out.write('\n');

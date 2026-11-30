@@ -45,7 +45,7 @@ class MutantsFileListenerFactoryTest {
     Location location = new Location(ClassName.fromString("com.x.A"), "m", "()V");
     MutationDetails details =
         new MutationDetails(
-            new MutationIdentifier(location, 0, "NEGATE_CONDITIONALS"),
+            new MutationIdentifier(location, 3, "NEGATE_CONDITIONALS"),
             "A.java",
             description,
             line,
@@ -68,8 +68,10 @@ class MutantsFileListenerFactoryTest {
     listener.runEnd();
 
     assertEquals(
-        "SURVIVED\tcom.x.A\tm\tA.java\t7\tnegated conditional\tcom.x.T.a(com.x.T)\n"
-            + "KILLED\tcom.x.A\tm\tA.java\t8\tremoved call\tcom.x.T.b(com.x.T)\n",
+        "SURVIVED\tcom.x.A\tm\t()V\tA.java\t7\tNEGATE_CONDITIONALS\t3\tnegated conditional"
+            + "\tcom.x.T.a(com.x.T)\n"
+            + "KILLED\tcom.x.A\tm\t()V\tA.java\t8\tNEGATE_CONDITIONALS\t3\tremoved call"
+            + "\tcom.x.T.b(com.x.T)\n",
         out.toString());
   }
 
