@@ -52,8 +52,11 @@ class KotlinBuildTest {
    * {@code next} or {@code log}. The file lies at the root of {@code src/main/kotlin} and declares a
    * package, so its directory does not follow it. The closing brace of {@code log} carries the
    * method's return instruction and holds no code.
+   *
+   * @param comment the text that ends line 4, the {@code if} of {@code max}, after a space, or an
+   *     empty string for none
    */
-  private void writeBuild() throws IOException {
+  private void writeBuild(String comment) throws IOException {
     Files.writeString(
         build.resolve("settings.gradle"),
         "plugins { id '" + CribroSettingsPlugin.ID + "' }\nrootProject.name = 'demo'\n",
@@ -79,7 +82,7 @@ class KotlinBuildTest {
         package demo.math
 
         fun max(a: Int, b: Int): Int {
-            if (a > b) {
+            if (a > b) {%s
                 return a
             }
             return b
@@ -92,7 +95,8 @@ class KotlinBuildTest {
         fun log(a: Int) {
             println(a)
         }
-        """);
+        """
+            .formatted(comment.isEmpty() ? "" : " " + comment));
     write(
         "src/test/kotlin/demo/math/CalcTest.kt",
         """
@@ -136,7 +140,7 @@ class KotlinBuildTest {
 
   @Test
   void aKotlinFileIsMeasuredByThePackageItDeclaresRatherThanItsDirectory() throws Exception {
-    writeBuild();
+    writeBuild("");
     commitAsChange();
 
     BuildResult result =
@@ -163,6 +167,35 @@ class KotlinBuildTest {
                     + " the diff coverage total leaves out"),
         () -> assertContains(output, "survived: changed conditional boundary, in max"),
         () -> assertContains(output, "no test reaches it: Replaced integer addition with subtraction, in next"));
+  }
+
+  @Test
+  void aMarkerNamingTheIdPitPrintsAcknowledgesTheMutant() throws Exception {
+    writeBuild(
+        "// mutant: equivalent ConditionalsBoundaryMutator -- max returns a or b, which are equal"
+            + " where > and >= differ");
+    commitAsChange();
+
+    BuildResult result =
+        GradleRunner.create()
+            .withProjectDir(build.toFile())
+            .withPluginClasspath()
+            .withArguments("--quiet", "test", "pitestDiff", "-Pcribro.diffBase=HEAD~1")
+            .build();
+
+    String output = result.getOutput();
+    assertAll(
+        () -> assertContains(output, "; 1 of the live ones acknowledged as equivalent\n"),
+        () ->
+            assertContains(
+                output,
+                "Live mutants acknowledged as equivalent:\n"
+                    + "\n"
+                    + "  src/main/kotlin/Calc.kt\n"
+                    + "    4: if (a > b) {\n"
+                    + "        survived: changed conditional boundary, in max"
+                    + " [ConditionalsBoundaryMutator]\n"
+                    + "          reason: max returns a or b, which are equal where > and >= differ\n"));
   }
 
   /** Returns the number the first group of {@code regex} captures in the output. */

@@ -30,24 +30,24 @@ import java.util.regex.Pattern;
  * <p>A marker names one or more mutants of the line it sits on, by the ids the mutation report
  * prints, separated by commas, and gives the reason after {@code --}. A marker starts at a comment
  * opener, a {@code //} or a {@code /} followed by one or more {@code *}, where that opener starts a
- * comment or lies inside a line comment. Inside a block comment, it may also start at the run of
- * {@code *} that leads a line. Any other opener, such as one in a string or in the prose of a block
- * comment, starts no marker. The reason runs to the end of the comment the marker is in or of the
- * line, whichever comes first, except that a {@code /*} marker inside a line comment ends at the
- * first {@code *}{@code /} before that. An id may name the mutator with its package, as PIT does,
- * and the package is dropped.
+ * comment or lies inside a line comment, even where the line comment only quotes the syntax. Any
+ * other text, such as a string or anything inside a block comment, starts no marker. The reason
+ * runs to the end of the comment the marker is in or of the line, whichever comes first, except
+ * that a {@code /*} marker inside a line comment ends at the first {@code *}{@code /} before that.
+ * An id may name the mutator with its package, as PIT does, and the package is dropped.
  *
- * <p>The tokens are found in the whole file, as {@link SourceFileKey#tokens} finds them, so a
- * text block, a Kotlin raw string, or a block comment that spans lines covers each of them.
+ * <p>Each line is read with the whole file around it, as {@link SourceFileKey#regions} splits it,
+ * so a line inside a text block, a Kotlin raw string, or a block comment opened on an earlier line
+ * is read as part of it.
  */
 final class EquivalentMarkers {
 
   /**
-   * The start of a marker: a comment opener, then {@code mutant: equivalent}. A run of {@code *}
-   * is tried once, from its first star, so a long run takes linear time.
+   * The start of a marker: a comment opener, then {@code mutant: equivalent}. The run of {@code *}
+   * after a {@code /} is matched possessively, so a long run takes linear time.
    */
   private static final Pattern START =
-      Pattern.compile("(//|/\\*++|(?<![/*])\\*++)\\s*mutant:\\s*equivalent(?![\\w-])");
+      Pattern.compile("(//|/\\*++)\\s*mutant:\\s*equivalent(?![\\w-])");
 
   /** The {@code --} that ends the ids and starts the reason, with whitespace on both sides. */
   private static final Pattern REASON = Pattern.compile("\\s--\\s");
@@ -79,11 +79,11 @@ final class EquivalentMarkers {
    * @return the markers of each line, in the order of the lines
    */
   static List<EquivalentMarkers> parse(List<String> lines, boolean kotlin) {
-    SourceFileKey.Token[] tokens = SourceFileKey.tokens(String.join("\n", lines), kotlin);
+    SourceFileKey.Region[] regions = SourceFileKey.regions(String.join("\n", lines), kotlin);
     List<EquivalentMarkers> parsed = new ArrayList<>(lines.size());
     int start = 0;
     for (String line : lines) {
-      parsed.add(parse(line, Arrays.copyOfRange(tokens, start, start + line.length())));
+      parsed.add(parse(line, Arrays.copyOfRange(regions, start, start + line.length())));
       start += line.length() + 1;
     }
     return parsed;
@@ -101,28 +101,24 @@ final class EquivalentMarkers {
   /**
    * Reads the markers of one line.
    *
-   * @param tokens the token each position of the line belongs to
+   * @param regions the region each character of the line lies in
    */
-  private static EquivalentMarkers parse(String line, SourceFileKey.Token[] tokens) {
+  private static EquivalentMarkers parse(String line, SourceFileKey.Region[] regions) {
     Map<String, String> reasons = new LinkedHashMap<>();
     List<String> problems = new ArrayList<>();
     StringBuilder code = new StringBuilder();
     Matcher start = START.matcher(line);
-    int indent = 0;
-    while (indent < line.length() && Character.isWhitespace(line.charAt(indent))) {
-      indent++;
-    }
     int copied = 0;
     int from = 0;
     while (from < line.length() && start.find(from)) {
-      if (!opensMarker(start.group(1), start.start(), indent, tokens)) {
+      if (!opensMarker(regions[start.start()])) {
         from = start.start() + 1;
         continue;
       }
       int bodyEnd = start.end();
       int markerEnd;
-      if (tokens[start.start()] == SourceFileKey.Token.LINE_COMMENT) {
-        while (bodyEnd < line.length() && tokens[bodyEnd] == SourceFileKey.Token.LINE_COMMENT) {
+      if (regions[start.start()] == SourceFileKey.Region.LINE_COMMENT) {
+        while (bodyEnd < line.length() && regions[bodyEnd] == SourceFileKey.Region.LINE_COMMENT) {
           bodyEnd++;
         }
         markerEnd = bodyEnd;
@@ -133,12 +129,12 @@ final class EquivalentMarkers {
           markerEnd = close + 2;
         }
       } else {
-        while (bodyEnd < line.length() && tokens[bodyEnd] == SourceFileKey.Token.BLOCK_COMMENT) {
+        while (bodyEnd < line.length() && regions[bodyEnd] == SourceFileKey.Region.BLOCK_COMMENT) {
           bodyEnd++;
         }
         markerEnd = bodyEnd;
         while (markerEnd < line.length()
-            && tokens[markerEnd] == SourceFileKey.Token.BLOCK_COMMENT_END) {
+            && regions[markerEnd] == SourceFileKey.Region.BLOCK_COMMENT_END) {
           markerEnd++;
         }
       }
@@ -146,29 +142,17 @@ final class EquivalentMarkers {
       copied = markerEnd;
       from = markerEnd;
       if (!readBody(line.substring(start.end(), bodyEnd), reasons)) {
-        problems.add("the marker names no mutant or gives no reason; write it as " + FORM);
+        problems.add("the marker does not parse; write it as " + FORM);
       }
     }
     code.append(line.substring(Math.min(copied, line.length())));
     return new EquivalentMarkers(reasons, problems, code.toString().strip(), line.strip());
   }
 
-  /**
-   * Returns whether a marker may start at the comment opener found at {@code at}.
-   *
-   * @param indent the index of the first character of the line other than whitespace
-   */
-  private static boolean opensMarker(
-      String opener, int at, int indent, SourceFileKey.Token[] tokens) {
-    switch (tokens[at]) {
-      case LINE_COMMENT:
-      case BLOCK_COMMENT_START:
-        return opener.charAt(0) != '*';
-      case BLOCK_COMMENT:
-        return opener.charAt(0) == '*' && at == indent;
-      default:
-        return false;
-    }
+  /** Returns whether a marker may start at a comment opener that lies in the given region. */
+  private static boolean opensMarker(SourceFileKey.Region region) {
+    return region == SourceFileKey.Region.LINE_COMMENT
+        || region == SourceFileKey.Region.BLOCK_COMMENT_START;
   }
 
   /**

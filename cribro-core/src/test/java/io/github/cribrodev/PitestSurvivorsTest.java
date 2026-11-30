@@ -937,6 +937,47 @@ class PitestSurvivorsTest {
     }
 
     @Test
+    void numbersOrderMethodAndClassNamesWithEachRunOfDigitsAsANumber() throws IOException {
+      // javac numbers lambdas and anonymous classes with one counter per class, so a lambda added
+      // above both renumbers $8 and $9 to $9 and $10, and their order has to stay the same. Lines 1
+      // and 3 report their pair in reverse order and lines 2 and 4 in order, because sorting two
+      // mutants compares them in one direction only.
+      assertEquals(
+          SCOPE
+              + "  8 mutants on 4 of 4 changed lines: 0 killed, 8 survived, 0 not reached by any test\n"
+              + "  ordered by live mutants per file, then by line\n"
+              + "\n"
+              + "  src/com/x/A.java\n"
+              + "    1: more digits in a method\n"
+              + "        survived: a, in a lambda in m [MathMutator#2]\n"
+              + "        survived: b, in a lambda in m [MathMutator#1]\n"
+              + "    2: more digits in a class\n"
+              + "        survived: b, in m [MathMutator#1]\n"
+              + "        survived: a, in m [MathMutator#2]\n"
+              + "    3: as many digits\n"
+              + "        survived: a, in a lambda in m [MathMutator#2]\n"
+              + "        survived: b, in a lambda in m [MathMutator#1]\n"
+              + "    4: one class name starts the other\n"
+              + "        survived: b, in m [MathMutator#1]\n"
+              + "        survived: a, in m [MathMutator#2]\n"
+              + "\n"
+              + "Live mutants on 4 lines in 1 file."
+              + LIVE_FOOTER,
+          runOn(
+                  "more digits in a method\nmore digits in a class\nas many digits\n"
+                      + "one class name starts the other\n",
+                  row("SURVIVED", "A", "lambda$m$10", "()V", 1, "MathMutator", 0, "a"),
+                  row("SURVIVED", "A", "lambda$m$9", "()V", 1, "MathMutator", 0, "b"),
+                  row("SURVIVED", "A$9", "m", "()V", 2, "MathMutator", 0, "b"),
+                  row("SURVIVED", "A$10", "m", "()V", 2, "MathMutator", 0, "a"),
+                  row("SURVIVED", "A", "lambda$m$19", "()V", 3, "MathMutator", 0, "a"),
+                  row("SURVIVED", "A", "lambda$m$18", "()V", 3, "MathMutator", 0, "b"),
+                  row("SURVIVED", "A", "m", "()V", 4, "MathMutator", 0, "b"),
+                  row("SURVIVED", "A$1", "m", "()V", 4, "MathMutator", 0, "a"))
+              .render(DiffCoverageReport.Limits.NONE, List.of()));
+    }
+
+    @Test
     void aMarkerThatAcknowledgesNoLiveMutantIsListedWithTheIdsOfItsLine() throws IOException {
       assertEquals(
           SCOPE
@@ -966,12 +1007,12 @@ class PitestSurvivorsTest {
               + " RemoveConditionalMutator_EQUAL_ELSE#2 (SURVIVED)\n"
               + "    2: y(); /* mutant: equivalent */ // mutant: equivalent VoidMethodCallMutator"
               + " -- was untested\n"
-              + "        the marker names no mutant or gives no reason; write it as"
+              + "        the marker does not parse; write it as"
               + " // mutant: equivalent <id> -- <reason>\n"
               + "        VoidMethodCallMutator: the tests kill this mutant, so it is not equivalent\n"
               + "        the line has VoidMethodCallMutator (KILLED)\n"
               + "    3: z(); // mutant: equivalent\n"
-              + "        the marker names no mutant or gives no reason; write it as"
+              + "        the marker does not parse; write it as"
               + " // mutant: equivalent <id> -- <reason>\n"
               + "        the line has MathMutator (SURVIVED)\n"
               + "    4: w(); // mutant: equivalent MathMutator -- gone\n"
@@ -1110,7 +1151,7 @@ class PitestSurvivorsTest {
               + "\n"
               + "  src/com/x/A.java\n"
               + "    1: x(); // mutant: equivalent\n"
-              + "        the marker names no mutant or gives no reason; write it as"
+              + "        the marker does not parse; write it as"
               + " // mutant: equivalent <id> -- <reason>\n"
               + "        PIT generated no mutant on the line\n"
               + "    2 more lines\n"
