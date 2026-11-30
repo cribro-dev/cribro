@@ -142,7 +142,7 @@ public final class SourceFileKey {
   }
 
   /** Whether a character of a Java or Kotlin source lies in a comment, and in which kind. */
-  enum Token {
+  enum Region {
     /** Code, whitespace, a string or character literal, or a Kotlin name in backticks. */
     CODE,
     /** A line comment, from its {@code //} to the end of its line. */
@@ -159,33 +159,32 @@ public final class SourceFileKey {
   }
 
   /**
-   * Returns the token each character of a Java or Kotlin source belongs to, by the rules {@link
-   * #declaredPackage} splits a text into tokens with, so a comment opener inside a literal opens no
-   * comment. A Java text is split after its Unicode escapes are replaced, and each character of an
-   * escape gets the token of the character it stands for. The code of a Kotlin template is split
-   * as code, so a comment in it is a comment. A text block, a raw string, or a block comment that
-   * never closes runs to the end of the text, and any other literal that never closes to the end
-   * of its line.
+   * Returns the region each character of a Java or Kotlin source lies in, by the lexical rules of
+   * the language, so a comment opener inside a literal opens no comment. A Java text is split after
+   * its Unicode escapes are replaced, and each character of an escape gets the region of the
+   * character it stands for. The code of a Kotlin template is split as code, so a comment in it is
+   * a comment. A text block, a raw string, or a block comment that never closes runs to the end of
+   * the text, and any other literal that never closes to the end of its line.
    */
-  static Token[] tokens(String text, boolean kotlin) {
-    Token[] tokens = new Token[text.length()];
+  static Region[] regions(String text, boolean kotlin) {
+    Region[] regions = new Region[text.length()];
     if (kotlin) {
-      fill(text, 0, text.length(), true, tokens);
-      return tokens;
+      fill(text, 0, text.length(), true, regions);
+      return regions;
     }
     int[] origin = new int[text.length() + 1];
     String read = translateUnicodeEscapes(text, origin);
-    Token[] readTokens = new Token[read.length()];
-    fill(read, 0, read.length(), false, readTokens);
+    Region[] readRegions = new Region[read.length()];
+    fill(read, 0, read.length(), false, readRegions);
     for (int at = 0; at < read.length(); at++) {
-      Arrays.fill(tokens, origin[at], origin[at + 1], readTokens[at]);
+      Arrays.fill(regions, origin[at], origin[at + 1], readRegions[at]);
     }
-    return tokens;
+    return regions;
   }
 
-  /** Sets the token of each character from {@code from} to {@code to}, the code of a text. */
-  private static void fill(String text, int from, int to, boolean kotlin, Token[] tokens) {
-    Arrays.fill(tokens, from, to, Token.CODE);
+  /** Sets the region of each character from {@code from} to {@code to}, the code of a text. */
+  private static void fill(String text, int from, int to, boolean kotlin, Region[] regions) {
+    Arrays.fill(regions, from, to, Region.CODE);
     int dollars = 0;
     int at = from;
     while (at < to) {
@@ -193,13 +192,13 @@ public final class SourceFileKey {
       int next;
       if (text.startsWith("//", at)) {
         next = skipLineComment(text, at);
-        Arrays.fill(tokens, at, Math.min(next, to), Token.LINE_COMMENT);
+        Arrays.fill(regions, at, Math.min(next, to), Region.LINE_COMMENT);
       } else if (text.startsWith("/*", at)) {
         next = skipBlockComment(text, at, kotlin);
-        Arrays.fill(tokens, at + 1, next < 0 ? to : Math.min(next, to), Token.BLOCK_COMMENT);
-        tokens[at] = Token.BLOCK_COMMENT_START;
+        Arrays.fill(regions, at + 1, next < 0 ? to : Math.min(next, to), Region.BLOCK_COMMENT);
+        regions[at] = Region.BLOCK_COMMENT_START;
         if (next >= 0 && next <= to) {
-          Arrays.fill(tokens, next - 2, next, Token.BLOCK_COMMENT_END);
+          Arrays.fill(regions, next - 2, next, Region.BLOCK_COMMENT_END);
         }
       } else if (c == '"' || c == '\'') {
         List<int[]> templates = new ArrayList<>();
@@ -210,7 +209,7 @@ public final class SourceFileKey {
           }
         } else {
           for (int[] template : templates) {
-            fill(text, template[0], template[1], kotlin, tokens);
+            fill(text, template[0], template[1], kotlin, regions);
           }
         }
       } else if (kotlin && c == '`') {

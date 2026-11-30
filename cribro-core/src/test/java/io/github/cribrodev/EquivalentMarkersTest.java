@@ -25,12 +25,13 @@ import java.util.Map;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class EquivalentMarkersTest {
 
   private static final String MALFORMED =
-      "the marker names no mutant or gives no reason; write it as " + EquivalentMarkers.FORM;
+      "the marker does not parse; write it as " + EquivalentMarkers.FORM;
 
   private static EquivalentMarkers java(String line) {
     return EquivalentMarkers.parse(line, false);
@@ -114,7 +115,7 @@ class EquivalentMarkersTest {
         "return b; // mutant: equivalent MathMutator -- ",
         "return b; /* mutant: equivalent MathMutator -- */",
       })
-  void aMarkerWithoutAnIdOrAReasonAcknowledgesNothingAndIsReported(String line) {
+  void aMarkerThatDoesNotParseAcknowledgesNothingAndIsReported(String line) {
     EquivalentMarkers markers = java(line);
 
     assertAll(
@@ -254,9 +255,17 @@ class EquivalentMarkersTest {
       strings = {
         "val s = \"\"\"// mutant: equivalent MathMutator -- why\"\"\"",
         "val s = \"${x} // mutant: equivalent MathMutator -- why\"",
+        "val s = \"${x}// mutant: equivalent MathMutator -- why\"",
+        "val s = \"\"\"${x}// mutant: equivalent MathMutator -- why\"\"\"",
+        "val s = \"${x}/* mutant: equivalent MathMutator -- why */\"",
       })
   void aMarkerInsideAKotlinStringIsNoMarker(String line) {
-    assertEquals(Map.of(), kotlin(line).reasons(), line);
+    EquivalentMarkers markers = kotlin(line);
+
+    assertAll(
+        () -> assertEquals(Map.of(), markers.reasons(), "reasons"),
+        () -> assertEquals(List.of(), markers.problems(), "problems"),
+        () -> assertEquals(line, markers.code(), "code"));
   }
 
   @ParameterizedTest
@@ -272,8 +281,25 @@ class EquivalentMarkersTest {
     assertEquals(Map.of("MathMutator", "why"), java(line).reasons(), line);
   }
 
+  @ParameterizedTest
+  @CsvSource(
+      delimiter = '|',
+      value = {
+        "x(); // mutant: equivalent MathMutator -- why */ y | why */ y | x();",
+        "x(); // see /* mutant: equivalent MathMutator -- why */ y(); | why | x(); // see  y();",
+        "x(); // see /* mutant: equivalent MathMutator -- why | why | x(); // see",
+      })
+  void aMarkerInALineCommentEndsAtTheEndOfTheLineOrAtTheFirstCloseAfterASlashStar(
+      String line, String reason, String code) {
+    EquivalentMarkers markers = java(line);
+
+    assertAll(
+        () -> assertEquals(Map.of("MathMutator", reason), markers.reasons(), "reasons"),
+        () -> assertEquals(code, markers.code(), "code"));
+  }
+
   @Test
-  void aCommentOpenerInTheProseOfABlockCommentStartsNoMarker() {
+  void textInsideABlockCommentStartsNoMarker() {
     List<EquivalentMarkers> markers =
         EquivalentMarkers.parse(
             List.of(
@@ -282,19 +308,13 @@ class EquivalentMarkersTest {
                 " * {@code /* mutant: equivalent} without an id.",
                 " * mutant: equivalent MathMutator -- why",
                 " ** mutant: equivalent VoidMethodCallMutator -- two",
-                " */"),
+                " * mutant: equivalent MathMutator -- why */ x = a + b;"),
             false);
 
     assertAll(
         () ->
             assertEquals(
-                List.of(
-                    Map.of(),
-                    Map.of(),
-                    Map.of(),
-                    Map.of("MathMutator", "why"),
-                    Map.of("VoidMethodCallMutator", "two"),
-                    Map.of()),
+                List.of(Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), Map.of()),
                 markers.stream().map(EquivalentMarkers::reasons).collect(Collectors.toList()),
                 "reasons"),
         () ->
@@ -444,8 +464,8 @@ class EquivalentMarkersTest {
   }
 
   @Test
-  void manyStarOpenersInsideALineAreReadInLinearTime() {
-    String line = "/* x" + " * mutant: equivalent".repeat(100000) + " */";
+  void manyMarkerTextsInsideABlockCommentAreReadInLinearTime() {
+    String line = "/* x" + " // mutant: equivalent".repeat(100000) + " */";
 
     EquivalentMarkers markers =
         assertTimeoutPreemptively(Duration.ofSeconds(2), () -> java(line), "100000 openers");

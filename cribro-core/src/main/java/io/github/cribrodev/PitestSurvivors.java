@@ -544,10 +544,13 @@ public final class PitestSurvivors {
    *
    * <p>The numbers count the mutants of that mutator from 1, by method name and descriptor, then by
    * the class that declares the method, then by the first instruction each changes, then by its
-   * description. javac emits the jumps of {@code a || b} in source order, so on such a line {@code
-   * #1} is a mutant of {@code a} and {@code #2} one of {@code b}. The numbers count mutants of
-   * every status, so an id stays the same when a test starts killing another mutant of the line.
-   * The map iterates in the order of the mutator names and then of the numbers.
+   * description. A run of digits in a method or class name compares as a number, so
+   * {@code lambda$run$9} comes before {@code lambda$run$10}, and a lambda added earlier in the
+   * class, which renumbers the later ones, leaves their order as it was. javac emits the jumps of
+   * {@code a || b} in source order, so on such a line {@code #1} is a mutant of {@code a} and
+   * {@code #2} one of {@code b}. The numbers count mutants of every status, so an id stays the
+   * same when a test starts killing another mutant of the line. The map iterates in the order of
+   * the mutator names and then of the numbers.
    */
   static Map<MutantsFile.Mutant, String> ids(List<MutantsFile.Mutant> mutants) {
     Map<String, List<MutantsFile.Mutant>> byMutator = new TreeMap<>();
@@ -565,9 +568,9 @@ public final class PitestSurvivors {
             return;
           }
           same.sort(
-              Comparator.comparing(MutantsFile.Mutant::method)
+              Comparator.comparing(MutantsFile.Mutant::method, PitestSurvivors::compareNames)
                   .thenComparing(MutantsFile.Mutant::methodDescriptor)
-                  .thenComparing(MutantsFile.Mutant::mutatedClass)
+                  .thenComparing(MutantsFile.Mutant::mutatedClass, PitestSurvivors::compareNames)
                   .thenComparingInt(MutantsFile.Mutant::firstIndex)
                   .thenComparing(MutantsFile.Mutant::description));
           for (int i = 0; i < same.size(); i++) {
@@ -575,6 +578,49 @@ public final class PitestSurvivors {
           }
         });
     return ids;
+  }
+
+  /**
+   * Compares two names character by character, except that a run of ASCII digits in both compares
+   * first by its length and then by its digits, so {@code a$9} sorts before {@code a$10}.
+   */
+  private static int compareNames(String a, String b) {
+    int i = 0;
+    int j = 0;
+    while (i < a.length() && j < b.length()) {
+      if (isDigit(a.charAt(i)) && isDigit(b.charAt(j))) {
+        int iEnd = digitsEnd(a, i);
+        int jEnd = digitsEnd(b, j);
+        int byLength = Integer.compare(iEnd - i, jEnd - j);
+        if (byLength != 0) {
+          return byLength;
+        }
+        int byDigits = a.substring(i, iEnd).compareTo(b.substring(j, jEnd));
+        if (byDigits != 0) {
+          return byDigits;
+        }
+        i = iEnd;
+        j = jEnd;
+      } else if (a.charAt(i) != b.charAt(j)) {
+        return Character.compare(a.charAt(i), b.charAt(j));
+      } else {
+        i++;
+        j++;
+      }
+    }
+    return Integer.compare(a.length() - i, b.length() - j);
+  }
+
+  private static boolean isDigit(char c) {
+    return c >= '0' && c <= '9';
+  }
+
+  /** Returns the index after the run of ASCII digits that starts at {@code at}. */
+  private static int digitsEnd(String text, int at) {
+    while (at < text.length() && isDigit(text.charAt(at))) {
+      at++;
+    }
+    return at;
   }
 
   /** Returns the mutator name without its package, as an id names it. */
