@@ -22,7 +22,10 @@ import java.io.OutputStream;
 import java.nio.charset.Charset;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
 import javax.inject.Inject;
 import org.gradle.api.DefaultTask;
 import org.gradle.api.GradleException;
@@ -78,9 +81,22 @@ public abstract class PitestDiffTask extends DefaultTask {
   @Classpath
   public abstract ConfigurableFileCollection getTestRuntimeClasspath();
 
-  /** The main classes, the only code PIT mutates; they are on the test runtime classpath too. */
+  /**
+   * The directories of the main classes, which PIT mutates where the test runtime classpath holds
+   * them.
+   */
   @Internal
   public abstract ConfigurableFileCollection getMainClassesDirs();
+
+  /**
+   * The artifacts of this project's main variant, the one with the capability {@code
+   * <group>:<name>}, that the test runtime classpath resolves to, such as the jar that {@code
+   * java-test-fixtures} puts there in place of the main classes directories. PIT mutates
+   * those the test runtime classpath holds; where the collection is empty, it mutates only the
+   * {@link #getMainClassesDirs() directories}.
+   */
+  @Internal
+  public abstract ConfigurableFileCollection getMainArtifacts();
 
   /** The main source directories, where the report finds the text of a mutated line. */
   @Internal
@@ -154,6 +170,32 @@ public abstract class PitestDiffTask extends DefaultTask {
         .isEmpty();
   }
 
+  /**
+   * Returns the entries of the test runtime classpath that hold the main classes: their
+   * directories and the artifacts of the project's main variant, whichever the classpath holds. PIT
+   * mutates a class only where it finds it in one of these entries of the classpath the tests run
+   * with.
+   */
+  private List<File> mutableCodePaths() {
+    Set<File> main = new LinkedHashSet<>(getMainClassesDirs().getFiles());
+    main.addAll(getMainArtifacts().getFiles());
+    return getTestRuntimeClasspath().getFiles().stream()
+        .filter(main::contains)
+        .collect(Collectors.toList());
+  }
+
+  private String noMainClassesMessage() {
+    return "Found none of the main classes on the test runtime classpath of "
+        + getPath()
+        + ". The classpath holds neither the directories "
+        + getMainClassesDirs().getFiles()
+        + " nor the project's own jar resolved through configurations.testRuntimeClasspath, such"
+        + " as the one java-test-fixtures puts there, so PIT would have no class to mutate. Add the"
+        + " directories to sourceSets.test.runtimeClasspath, the classpath pitestDiff runs the"
+        + " tests with under PIT. PIT then mutates the main classes even where the tests load"
+        + " them from another file, such as a jar added with files(...).";
+  }
+
   @TaskAction
   public void run() throws IOException {
     Path changedLines = getChangedLinesFile().get().getAsFile().toPath();
@@ -163,12 +205,17 @@ public abstract class PitestDiffTask extends DefaultTask {
     getFileSystemOperations().delete(spec -> spec.delete(reportDir));
     Files.createDirectories(reportDir.toPath());
     File log = new File(reportDir, PitestRun.LOG);
+    List<File> mutableCodePaths = mutableCodePaths();
+    // PIT given no code path falls back to a default that also admits the test classes.
+    if (mutableCodePaths.isEmpty()) {
+      throw new GradleException(noMainClassesMessage());
+    }
     PitestRun pit =
         new PitestRun()
             .targetClasses(ChangedLinesFile.targetClasses(ChangedLinesFile.read(changedLines).keySet()))
             .reportDir(reportDir)
             .targetTests(getTargetTests().getOrNull())
-            .mutableCodePaths(List.copyOf(getMainClassesDirs().getFiles()))
+            .mutableCodePaths(mutableCodePaths)
             .sourceDirs(List.copyOf(getMainSourceDirs().getFiles()))
             .classPath(List.copyOf(getTestRuntimeClasspath().getFiles()))
             .jvmArgs(getTestJvmArgs().get())
