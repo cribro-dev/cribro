@@ -17,7 +17,9 @@ package io.github.cribrodev;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -108,6 +110,9 @@ class EquivalentMarkersTest {
         "return b; // mutant: equivalent MathMutator. -- why",
         "return b; // mutant: equivalent pkg.#2 -- why",
         "return b; // mutant: equivalent MathMutator, -- why",
+        "return b; // mutant: equivalent #2.MathMutator -- why",
+        "return b; // mutant: equivalent MathMutator -- ",
+        "return b; /* mutant: equivalent MathMutator -- */",
       })
   void aMarkerWithoutAnIdOrAReasonAcknowledgesNothingAndIsReported(String line) {
     EquivalentMarkers markers = java(line);
@@ -125,6 +130,11 @@ class EquivalentMarkersTest {
         "String s = \"a\\\" // mutant: equivalent MathMutator -- why\";",
         "x(); // mutant: equivalents MathMutator -- why",
         "x(); // a mutant: equivalent? no",
+        "x(); /* see // mutant: equivalent MathMutator -- why */",
+        "x(); /* see * mutant: equivalent MathMutator -- why */",
+        "x(); /* see ** mutant: equivalent MathMutator -- why */",
+        "x() * mutant: equivalent MathMutator -- why",
+        "x(); // a * mutant: equivalent MathMutator -- why",
       })
   void textThatIsNoMarkerIsLeftInTheCode(String line) {
     EquivalentMarkers markers = java(line);
@@ -247,5 +257,198 @@ class EquivalentMarkersTest {
       })
   void aMarkerInsideAKotlinStringIsNoMarker(String line) {
     assertEquals(Map.of(), kotlin(line).reasons(), line);
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "x(); // diff-coverage: ignore -- r // mutant: equivalent MathMutator -- why",
+        "x(); // see /* mutant: equivalent MathMutator -- why */",
+        "x(); /* mutant: equivalent MathMutator -- why",
+        "x(); /** mutant: equivalent MathMutator -- why */",
+        "x(); /*** mutant: equivalent MathMutator -- why",
+      })
+  void aMarkerStartsWhereACommentOpensOrInsideALineComment(String line) {
+    assertEquals(Map.of("MathMutator", "why"), java(line).reasons(), line);
+  }
+
+  @Test
+  void aCommentOpenerInTheProseOfABlockCommentStartsNoMarker() {
+    List<EquivalentMarkers> markers =
+        EquivalentMarkers.parse(
+            List.of(
+                "/**",
+                " * such as {@code // mutant: equivalent MathMutator#2 -- b is checked}, or",
+                " * {@code /* mutant: equivalent} without an id.",
+                " * mutant: equivalent MathMutator -- why",
+                " ** mutant: equivalent VoidMethodCallMutator -- two",
+                " */"),
+            false);
+
+    assertAll(
+        () ->
+            assertEquals(
+                List.of(
+                    Map.of(),
+                    Map.of(),
+                    Map.of(),
+                    Map.of("MathMutator", "why"),
+                    Map.of("VoidMethodCallMutator", "two"),
+                    Map.of()),
+                markers.stream().map(EquivalentMarkers::reasons).collect(Collectors.toList()),
+                "reasons"),
+        () ->
+            assertEquals(
+                List.of(List.of(), List.of(), List.of(), List.of(), List.of(), List.of()),
+                markers.stream().map(EquivalentMarkers::problems).collect(Collectors.toList()),
+                "problems"));
+  }
+
+  @Test
+  void aMarkerOnALaterLineIsReadAtTheColumnsOfThatLine() {
+    assertEquals(
+        List.of(Map.of(), Map.of("MathMutator", "two"), Map.of("MathMutator", "three")),
+        reasons(
+            false,
+            "s(\"abc",
+            "/* mutant: equivalent MathMutator -- two */ x();",
+            "/* mutant: equivalent MathMutator -- three */ y();"));
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void aQuoteInALineCommentOpensNoLiteral(boolean kotlin) {
+    assertEquals(
+        List.of(Map.of(), Map.of("MathMutator", "why")),
+        reasons(kotlin, "// see \"\"\" and it's", "x(); // mutant: equivalent MathMutator -- why"));
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void aTextBlockThatNeverClosesIsALiteralToTheEndOfTheFile(boolean kotlin) {
+    assertEquals(
+        List.of(Map.of(), Map.of()),
+        reasons(kotlin, "s = \"\"\"", "  // mutant: equivalent MathMutator -- data"));
+  }
+
+  @Test
+  void aQuoteWrittenAsAUnicodeEscapeOpensAndClosesAJavaString() {
+    assertEquals(
+        List.of(Map.of(), Map.of("MathMutator", "why"), Map.of()),
+        reasons(
+            false,
+            "int n = x + \\u0022// mutant: equivalent MathMutator -- data\\u0022.length();",
+            "s(\"a\\u0022); // mutant: equivalent MathMutator -- why",
+            "s(\"a\\\\u0022 // mutant: equivalent MathMutator -- data\");"));
+  }
+
+  @Test
+  void aUnicodeEscapeInKotlinIsReadAsWritten() {
+    assertEquals(
+        Map.of("MathMutator", "why"),
+        kotlin("val n = x + \\u0022// mutant: equivalent MathMutator -- why").reasons());
+  }
+
+  @Test
+  void aCommentInTheCodeOfAKotlinTemplateIsAComment() {
+    assertEquals(
+        List.of(
+            Map.of(),
+            Map.of("MathMutator", "line"),
+            Map.of("NegateConditionalsMutator", "block"),
+            Map.of(),
+            Map.of()),
+        reasons(
+            true,
+            "fun f(x: Int) = \"${",
+            "  x + 1 // mutant: equivalent MathMutator -- line",
+            "}\" + \"${x /* mutant: equivalent NegateConditionalsMutator -- block */}\" + \"${",
+            "  \"// mutant: equivalent MathMutator -- a string in a template\"}\"",
+            "val s = \"${x /* mutant: equivalent MathMutator -- the string never closes */}"));
+  }
+
+  @Test
+  void aKotlinStringWithTwoDollarsBeforeItsQuoteTakesNoTemplateAfterOneDollar() {
+    assertEquals(
+        Map.of(),
+        kotlin("val t = $$\"${x /* mutant: equivalent MathMutator -- no template */}\"").reasons());
+  }
+
+  @Test
+  void aJavaStringHoldsNoTemplate() {
+    assertEquals(
+        Map.of(),
+        java("s(\"${x /* mutant: equivalent MathMutator -- data */}\");").reasons());
+  }
+
+  @Test
+  void aJavaBlockCommentClosedByAUnicodeEscapeEndsTheMarkerThere() {
+    EquivalentMarkers markers = java("int n = x + 1 /* mutant: equivalent MathMutator -- \\u002a/;");
+
+    assertAll(
+        () -> assertEquals(Map.of(), markers.reasons(), "reasons"),
+        () -> assertEquals(List.of(MALFORMED), markers.problems(), "problems"),
+        () -> assertEquals("int n = x + 1 ;", markers.code(), "code"));
+  }
+
+  @Test
+  void aMarkerInANestedKotlinCommentRunsToTheOutermostClose() {
+    EquivalentMarkers markers = kotlin("/* mutant: equivalent MathMutator -- a /* b */ c */ y()");
+
+    assertAll(
+        () -> assertEquals(Map.of("MathMutator", "a /* b */ c"), markers.reasons(), "reasons"),
+        () -> assertEquals("y()", markers.code(), "code"));
+  }
+
+  @Test
+  void aMarkerInAJavaCommentRunsToTheFirstClose() {
+    EquivalentMarkers markers = java("/* mutant: equivalent MathMutator -- a /* b */ c */ y()");
+
+    assertAll(
+        () -> assertEquals(Map.of("MathMutator", "a /* b"), markers.reasons(), "reasons"),
+        () -> assertEquals("c */ y()", markers.code(), "code"));
+  }
+
+  @Test
+  void aJavaLineCommentEndedByAUnicodeEscapeEndsTheMarkerThere() {
+    EquivalentMarkers markers =
+        java("x(); // mutant: equivalent MathMutator -- why \\u000a y(); // mutant: equivalent"
+            + " NegateConditionalsMutator -- because");
+
+    assertAll(
+        () ->
+            assertEquals(
+                Map.of("MathMutator", "why", "NegateConditionalsMutator", "because"),
+                markers.reasons(),
+                "reasons"),
+        () -> assertEquals("x(); \\u000a y();", markers.code(), "code"));
+  }
+
+  @Test
+  void aSlashStarMarkerInAJavaLineCommentEndedByAUnicodeEscapeEndsAtTheEscape() {
+    EquivalentMarkers markers =
+        java("x(); // see /* mutant: equivalent MathMutator -- why \\u000a y(); /* z */");
+
+    assertAll(
+        () -> assertEquals(Map.of("MathMutator", "why"), markers.reasons(), "reasons"),
+        () -> assertEquals("x(); // see \\u000a y(); /* z */", markers.code(), "code"));
+  }
+
+  @Test
+  void aLongRunOfStarsIsReadInLinearTime() {
+    String line = "/*" + "*".repeat(200000) + "/";
+
+    EquivalentMarkers markers =
+        assertTimeoutPreemptively(Duration.ofSeconds(2), () -> java(line), "200000 stars");
+    assertEquals(Map.of(), markers.reasons());
+  }
+
+  @Test
+  void manyStarOpenersInsideALineAreReadInLinearTime() {
+    String line = "/* x" + " * mutant: equivalent".repeat(100000) + " */";
+
+    EquivalentMarkers markers =
+        assertTimeoutPreemptively(Duration.ofSeconds(2), () -> java(line), "100000 openers");
+    assertEquals(Map.of(), markers.reasons());
   }
 }

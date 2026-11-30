@@ -20,6 +20,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.stream.Collectors;
@@ -140,39 +141,86 @@ public final class SourceFileKey {
     return at < 0 ? null : name.toString();
   }
 
+  /** Whether a character of a Java or Kotlin source lies in a comment, and in which kind. */
+  enum Token {
+    /** Code, whitespace, a string or character literal, or a Kotlin name in backticks. */
+    CODE,
+    /** A line comment, from its {@code //} to the end of its line. */
+    LINE_COMMENT,
+    /** The first character of a block comment, the {@code /} of its {@code /*}. */
+    BLOCK_COMMENT_START,
+    /**
+     * A character of a block comment other than its first and the {@code *}{@code /} that closes
+     * it, a nested Kotlin comment included.
+     */
+    BLOCK_COMMENT,
+    /** A character of the {@code *}{@code /} that closes a block comment. */
+    BLOCK_COMMENT_END
+  }
+
   /**
-   * Returns, for each character of a Java or Kotlin source, whether it lies inside a string or
-   * character literal, by the rules {@link #declaredPackage} splits a text into tokens with. A
-   * Kotlin template counts as part of its string. A text block or raw string that never closes
-   * runs to the end of the text, and any other literal that never closes to the end of its line.
-   * The Unicode escapes of a Java text are read as written.
+   * Returns the token each character of a Java or Kotlin source belongs to, by the rules {@link
+   * #declaredPackage} splits a text into tokens with, so a comment opener inside a literal opens no
+   * comment. A Java text is split after its Unicode escapes are replaced, and each character of an
+   * escape gets the token of the character it stands for. The code of a Kotlin template is split
+   * as code, so a comment in it is a comment. A text block, a raw string, or a block comment that
+   * never closes runs to the end of the text, and any other literal that never closes to the end
+   * of its line.
    */
-  static boolean[] literals(String text, boolean kotlin) {
-    boolean[] literal = new boolean[text.length()];
+  static Token[] tokens(String text, boolean kotlin) {
+    Token[] tokens = new Token[text.length()];
+    if (kotlin) {
+      fill(text, 0, text.length(), true, tokens);
+      return tokens;
+    }
+    int[] origin = new int[text.length() + 1];
+    String read = translateUnicodeEscapes(text, origin);
+    Token[] readTokens = new Token[read.length()];
+    fill(read, 0, read.length(), false, readTokens);
+    for (int at = 0; at < read.length(); at++) {
+      Arrays.fill(tokens, origin[at], origin[at + 1], readTokens[at]);
+    }
+    return tokens;
+  }
+
+  /** Sets the token of each character from {@code from} to {@code to}, the code of a text. */
+  private static void fill(String text, int from, int to, boolean kotlin, Token[] tokens) {
+    Arrays.fill(tokens, from, to, Token.CODE);
     int dollars = 0;
-    int at = 0;
-    while (at < text.length()) {
+    int at = from;
+    while (at < to) {
       char c = text.charAt(at);
       int next;
       if (text.startsWith("//", at)) {
         next = skipLineComment(text, at);
+        Arrays.fill(tokens, at, Math.min(next, to), Token.LINE_COMMENT);
       } else if (text.startsWith("/*", at)) {
         next = skipBlockComment(text, at, kotlin);
-      } else if (c == '"' || c == '\'') {
-        next = skipLiteral(text, at, kotlin, dollars);
-        if (next < 0 && !text.startsWith("\"\"\"", at)) {
-          next = skipLineComment(text, at);
+        Arrays.fill(tokens, at + 1, next < 0 ? to : Math.min(next, to), Token.BLOCK_COMMENT);
+        tokens[at] = Token.BLOCK_COMMENT_START;
+        if (next >= 0 && next <= to) {
+          Arrays.fill(tokens, next - 2, next, Token.BLOCK_COMMENT_END);
         }
-        Arrays.fill(literal, at, next < 0 ? text.length() : next, true);
+      } else if (c == '"' || c == '\'') {
+        List<int[]> templates = new ArrayList<>();
+        next = skipLiteral(text, at, kotlin, dollars, templates);
+        if (next < 0) {
+          if (!text.startsWith("\"\"\"", at)) {
+            next = skipLineComment(text, at);
+          }
+        } else {
+          for (int[] template : templates) {
+            fill(text, template[0], template[1], kotlin, tokens);
+          }
+        }
       } else if (kotlin && c == '`') {
         next = skipIdentifier(text, at);
       } else {
         next = at + 1;
       }
       dollars = c == '$' ? dollars + 1 : 0;
-      at = next < 0 ? text.length() : Math.max(next, at + 1);
+      at = next < 0 ? to : Math.max(next, at + 1);
     }
-    return literal;
   }
 
   /**
@@ -182,6 +230,18 @@ public final class SourceFileKey {
    * none. A backslash and {@code u} that no four hexadecimal digits follow stay as they are.
    */
   private static String translateUnicodeEscapes(String text) {
+    return translateUnicodeEscapes(text, null);
+  }
+
+  /**
+   * Returns the text with each Unicode escape replaced, as {@link #translateUnicodeEscapes(String)}
+   * does.
+   *
+   * @param origin receives, for each character of the result, the index in {@code text} where it
+   *     starts, and after the last of them the length of {@code text}; it holds at least {@code
+   *     text.length() + 1} elements, or is null where only the result matters
+   */
+  private static String translateUnicodeEscapes(String text, int[] origin) {
     StringBuilder out = new StringBuilder(text.length());
     int backslashes = 0;
     int at = 0;
@@ -193,6 +253,9 @@ public final class SourceFileKey {
           digits++;
         }
         if (digits > at + 1 && isHex(text, digits, digits + 4)) {
+          if (origin != null) {
+            origin[out.length()] = at;
+          }
           out.append((char) Integer.parseInt(text, digits, digits + 4, 16));
           at = digits + 4;
           backslashes = 0;
@@ -200,8 +263,14 @@ public final class SourceFileKey {
         }
       }
       backslashes = c == '\\' ? backslashes + 1 : 0;
+      if (origin != null) {
+        origin[out.length()] = at;
+      }
       out.append(c);
       at++;
+    }
+    if (origin != null) {
+      origin[out.length()] = text.length();
     }
     return out.toString();
   }
@@ -451,6 +520,18 @@ public final class SourceFileKey {
    *     of a Kotlin string
    */
   private static int skipLiteral(String text, int at, boolean kotlin, int dollars) {
+    return skipLiteral(text, at, kotlin, dollars, null);
+  }
+
+  /**
+   * Returns the index after the literal that opens at {@code at}, as {@link #skipLiteral(String,
+   * int, boolean, int)} does.
+   *
+   * @param templateCode receives the start and the end of the code of each template the literal
+   *     holds, the text between its braces; null where only the end of the literal matters
+   */
+  private static int skipLiteral(
+      String text, int at, boolean kotlin, int dollars, List<int[]> templateCode) {
     char quote = text.charAt(at);
     boolean multiline = quote == '"' && text.startsWith("\"\"\"", at);
     boolean escapes = !(kotlin && multiline);
@@ -474,9 +555,13 @@ public final class SourceFileKey {
         at += 2;
         run = 0;
       } else if (c == '{' && templates && run >= prefix) {
+        int open = at;
         at = skipBalanced(text, at, '{', '}', true);
         if (at < 0) {
           return -1;
+        }
+        if (templateCode != null) {
+          templateCode.add(new int[] {open + 1, at - 1});
         }
         run = 0;
       } else {

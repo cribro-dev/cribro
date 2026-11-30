@@ -121,8 +121,8 @@ public final class MutantsFile {
 
     /**
      * Returns the index of the first instruction the mutant changes, counted from the start of its
-     * method; of two mutants a mutator makes on one line, the one with the lower index comes first
-     * in the method's bytecode.
+     * method; of two mutants in one method, the one with the lower index comes first in its
+     * bytecode.
      */
     public int firstIndex() {
       return firstIndex;
