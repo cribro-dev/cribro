@@ -5,7 +5,7 @@ plugins {
     id("cribro.publish")
 }
 
-description = "Git diff parsing, JaCoCo report reading, and the PIT interceptor shared by the cribro Gradle and Maven plugins"
+description = "Git diff parsing, JaCoCo report reading, and the PIT interceptor shared by the cribro Gradle and Maven plugins; not an API, as its classes change with each plugin release"
 
 dependencies {
     // PIT supplies these classes when it loads the interceptor; the jar has no runtime dependency.

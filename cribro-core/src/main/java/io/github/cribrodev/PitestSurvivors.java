@@ -26,7 +26,6 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.NavigableSet;
 import java.util.Set;
@@ -48,8 +47,9 @@ import java.util.stream.Collectors;
  * NON_VIABLE} for a mutant the JVM would not load, says nothing about the tests and is counted
  * under its own name.
  *
- * <p>Each line is printed once, with its source text, every live mutant on it, the number of tests
- * PIT recorded as reaching it, and the few of them that reach the most live mutants of the report.
+ * <p>The list of live mutants prints each line once, with its source text, the live mutants on it
+ * that no marker acknowledges, the number of tests PIT recorded as reaching them, and the few of
+ * those tests that reach the most live mutants of the report.
  * A parameterized or dynamic test counts as one test, and its name lists the invocations that
  * reach the line, such as {@code CoreQuidemTest.test[1-3, 33]}. The mutants and their tests come
  * from the {@link MutantsFile} the PIT listener writes.
@@ -94,10 +94,12 @@ public final class PitestSurvivors {
    * marker the run cannot match asks for the line to be judged again rather than for the marker to
    * be deleted unread.
    */
-  static final String STALE_MARKERS =
+  static final String MARKERS_TO_CORRECT =
       "For each marker listed, judge the mutants of its line again against the code as it is now:"
           + " correct an id that names no mutant, remove an id whose mutant is not live, and complete"
-          + " a marker that does not parse.";
+          + " a marker that does not parse. An id of a mutator this run did not use, such as"
+          + " RemoveConditionalMutator_EQUAL_ELSE in a run with DEFAULTS, names no mutant here:"
+          + " keep it, and check it in a run with the mutator group it was written for.";
 
   /**
    * Why a changed line can have no mutant, for a reader who expected one.
@@ -169,20 +171,27 @@ public final class PitestSurvivors {
   private static final class Line {
     private final int number;
     private final String source;
+    private final String text;
     private final List<Mutant> mutants;
     private final List<Mutant> acknowledged;
     private final List<String> markerProblems;
     private final Map<String, NavigableSet<List<Integer>>> tests;
 
+    /**
+     * @param source the line without its markers, as the lists of mutants quote it
+     * @param text the line as written, as the list of markers to correct quotes it
+     */
     Line(
         int number,
         String source,
+        String text,
         List<Mutant> mutants,
         List<Mutant> acknowledged,
         List<String> markerProblems,
         Map<String, NavigableSet<List<Integer>>> tests) {
       this.number = number;
       this.source = source;
+      this.text = text;
       this.mutants = mutants;
       this.acknowledged = acknowledged;
       this.markerProblems = markerProblems;
@@ -195,6 +204,10 @@ public final class PitestSurvivors {
 
     String source() {
       return source;
+    }
+
+    String text() {
+      return text;
     }
 
     /** Returns the live mutants no marker acknowledges. */
@@ -260,8 +273,8 @@ public final class PitestSurvivors {
    * @param files the files with live mutants no marker acknowledges, each with those lines alone
    * @param acknowledgedFiles the files with live mutants a marker acknowledges, each with those
    *     lines alone
-   * @param markerProblemFiles the files with a marker that acknowledges no live mutant, each with
-   *     those lines alone
+   * @param markerProblemFiles the files with a marker that does not parse or has an id naming no
+   *     live mutant of its line, each with those lines alone
    */
   private PitestSurvivors(
       String scope,
@@ -302,8 +315,8 @@ public final class PitestSurvivors {
    *     SourceFileKey}, as the {@link ChangedLinesFile} of the run records them; a Kotlin file may
    *     lie in a directory that does not follow its package, so its key alone finds no file
    * @param changedLines the changed lines, keyed by {@link SourceFileKey}, as the {@link
-   *     ChangedLinesFile} of the run records them; a {@code mutant: equivalent} marker is read on
-   *     these lines and on the lines that carry a mutant
+   *     ChangedLinesFile} of the run records them; a {@code mutant: equivalent} marker is read
+   *     only on these lines
    * @param linesWithBytecode the changed lines with bytecode that hold code, as {@link
    *     CodeLines#holdsCode} decides, keyed by {@link SourceFileKey}, as the run records them in
    *     the file {@link ChangedLinesFile#WITH_BYTECODE} names, or null
@@ -477,7 +490,7 @@ public final class PitestSurvivors {
                           entry ->
                               entry.getValue()
                                   + " ("
-                                  + entry.getKey().status().toLowerCase(Locale.ROOT)
+                                  + entry.getKey().status()
                                   + ")")
                       .collect(Collectors.joining(", ")));
     }
@@ -494,7 +507,7 @@ public final class PitestSurvivors {
                       .computeIfAbsent(name, unused -> new TreeSet<>(INVOCATION_ORDER))
                       .addAll(invocations));
     }
-    return new Line(number, markers.code(), live, acknowledged, problems, tests);
+    return new Line(number, markers.code(), markers.text(), live, acknowledged, problems, tests);
   }
 
   /**
@@ -530,11 +543,11 @@ public final class PitestSurvivors {
    * made more than one mutant on the line.
    *
    * <p>The numbers count the mutants of that mutator from 1, by method name and descriptor, then by
-   * the class that declares the method, then by the first instruction each changes. javac emits the
-   * jumps of {@code a || b} in source order, so on such a line {@code #1} is a mutant of {@code a}
-   * and {@code #2} one of {@code b}. The numbers count mutants of every status, so an id stays the
-   * same when a test starts killing another mutant of the line. The map iterates in the order of
-   * the mutator names and then of the numbers.
+   * the class that declares the method, then by the first instruction each changes, then by its
+   * description. javac emits the jumps of {@code a || b} in source order, so on such a line {@code
+   * #1} is a mutant of {@code a} and {@code #2} one of {@code b}. The numbers count mutants of
+   * every status, so an id stays the same when a test starts killing another mutant of the line.
+   * The map iterates in the order of the mutator names and then of the numbers.
    */
   static Map<MutantsFile.Mutant, String> ids(List<MutantsFile.Mutant> mutants) {
     Map<String, List<MutantsFile.Mutant>> byMutator = new TreeMap<>();
@@ -568,7 +581,6 @@ public final class PitestSurvivors {
   private static String simpleMutatorName(String mutator) {
     return mutator.substring(mutator.lastIndexOf('.') + 1);
   }
-
 
   /**
    * Writes the whole report to a file and returns the text to print, cut to the limits.
@@ -676,7 +688,7 @@ public final class PitestSurvivors {
       out.append("\n\nMarkers to correct:");
       appendFiles(
           out, markerProblemFiles, limits.linesPerFile, budget, PitestSurvivors::appendProblems);
-      out.append("\n\n").append(STALE_MARKERS);
+      out.append("\n\n").append(MARKERS_TO_CORRECT);
     }
     if (!acknowledgedFiles.isEmpty()) {
       out.append("\n\nLive mutants acknowledged as equivalent:");
@@ -791,7 +803,7 @@ public final class PitestSurvivors {
   }
 
   private static void appendProblems(StringBuilder out, Line line) {
-    out.append("\n    ").append(line.number()).append(": ").append(line.source());
+    out.append("\n    ").append(line.number()).append(": ").append(line.text());
     for (String problem : line.markerProblems()) {
       out.append("\n        ").append(problem);
     }

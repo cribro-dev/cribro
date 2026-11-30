@@ -17,6 +17,8 @@ package io.github.cribrodev;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -86,5 +88,26 @@ class MutantsFileTest {
                 0,
                 "removed call to a\tb",
                 List.of())));
+  }
+
+  @Test
+  void aMutantNoTestReachesReadsBackWithNoTests() throws IOException {
+    Path file = directory.resolve(MutantsFile.NAME);
+    Files.writeString(
+        file, "SURVIVED\tcom.x.A\tm\t()V\tA.java\t3\tMathMutator\t0\treplaced math\n");
+
+    assertEquals(List.of(), MutantsFile.read(file).get(0).tests());
+  }
+
+  @Test
+  void aLineWithoutADescriptionIsRefusedWithTheFileAndTheLine() throws IOException {
+    Path file = directory.resolve(MutantsFile.NAME);
+    String line = "SURVIVED\tcom.x.A\tm\t()V\tA.java\t3\tMathMutator\t0";
+    Files.writeString(file, line + "\n");
+
+    IOException refused = assertThrows(IOException.class, () -> MutantsFile.read(file));
+    assertAll(
+        () -> assertTrue(refused.getMessage().contains(file.toString()), refused.getMessage()),
+        () -> assertTrue(refused.getMessage().contains(line), refused.getMessage()));
   }
 }
