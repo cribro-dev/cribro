@@ -127,7 +127,10 @@ public final class PitestRun {
     return this;
   }
 
-  /** The class directories PIT may mutate; a glob cannot reach a class outside them. */
+  /**
+   * The classpath entries, class directories or jars, that hold the classes PIT may mutate; a glob
+   * cannot reach a class outside them.
+   */
   public PitestRun mutableCodePaths(List<File> mutableCodePaths) {
     this.mutableCodePaths = List.copyOf(mutableCodePaths);
     return this;
@@ -194,7 +197,7 @@ public final class PitestRun {
     options.put("reportDir", reportDir.getAbsolutePath());
     options.put("targetClasses", String.join(",", targetClasses));
     options.put("targetTests", targetTests == null ? ALL_TESTS : targetTests);
-    // Only these directories are mutated, so a glob cannot reach a test class of the same name.
+    // Only these entries are mutated, so a glob cannot reach a test class of the same name.
     options.put("mutableCodePaths", paths(mutableCodePaths));
     options.put("sourceDirs", paths(sourceDirs));
     options.put("classPathFile", classPathFile.getAbsolutePath());

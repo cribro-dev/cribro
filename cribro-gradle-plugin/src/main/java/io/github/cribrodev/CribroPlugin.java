@@ -30,6 +30,8 @@ import org.gradle.api.Plugin;
 import org.gradle.api.Project;
 import org.gradle.api.artifacts.Configuration;
 import org.gradle.api.artifacts.ModuleVersionIdentifier;
+import org.gradle.api.artifacts.ResolvableDependencies;
+import org.gradle.api.artifacts.result.ResolvedArtifactResult;
 import org.gradle.api.artifacts.result.ResolvedComponentResult;
 import org.gradle.api.attributes.Attribute;
 import org.gradle.api.attributes.Category;
@@ -386,6 +388,7 @@ public abstract class CribroPlugin implements Plugin<Project> {
                       project.files(
                           (Callable<Object>) () -> missingLauncher(project, testRuntime, t)));
               task.getMainClassesDirs().from(main.getOutput().getClassesDirs());
+              task.getMainArtifacts().from(mainVariantArtifacts(testRuntime));
               task.getMainSourceDirs().from((Callable<Set<File>>) () -> sourceDirs(main));
               task.getReportDir()
                   .set(project.getLayout().getBuildDirectory().dir("reports/pitest-diff"));
@@ -419,6 +422,38 @@ public abstract class CribroPlugin implements Plugin<Project> {
                   });
             });
     return overrides;
+  }
+
+  /**
+   * Returns the files of this project's main variant, the one with the capability {@code
+   * <group>:<name>}, that {@code configuration} resolves to, such as the jar {@code
+   * java-test-fixtures} puts on the test runtime classpath, whatever task builds it. The test
+   * fixtures' jar is left out: its variant carries the capability {@code
+   * <group>:<name>-test-fixtures}.
+   */
+  private static Provider<List<File>> mainVariantArtifacts(Configuration configuration) {
+    ResolvableDependencies incoming = configuration.getIncoming();
+    return incoming
+        .getArtifacts()
+        .getResolvedArtifacts()
+        .zip(
+            incoming.getResolutionResult().getRootComponent(),
+            (artifacts, root) -> {
+              ModuleVersionIdentifier self = root.getModuleVersion();
+              List<File> files = new ArrayList<>();
+              for (ResolvedArtifactResult artifact : artifacts) {
+                if (artifact.getId().getComponentIdentifier().equals(root.getId())
+                    && self != null
+                    && artifact.getVariant().getCapabilities().stream()
+                        .anyMatch(
+                            c ->
+                                c.getGroup().equals(self.getGroup())
+                                    && c.getName().equals(self.getName()))) {
+                  files.add(artifact.getFile());
+                }
+              }
+              return files;
+            });
   }
 
   /**

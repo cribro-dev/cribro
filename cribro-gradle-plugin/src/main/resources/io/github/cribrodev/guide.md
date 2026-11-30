@@ -147,4 +147,11 @@ it, and it needs an Arcmutate licence file, `arcmutate-licence.txt`, at the repo
   under PIT and drop out.
 - PIT runs JUnit Jupiter tests one at a time, whatever the build sets for parallel execution.
 - PIT runs only the `test` task's tests, not those of other `Test` tasks such as integration tests.
+- PIT mutates the main classes where `sourceSets.test.runtimeClasspath` holds them: in the main classes directories, or
+  in an artifact with the project's own capability `<group>:<name>` that `configurations.testRuntimeClasspath`
+  resolves to, such as the jar `java-test-fixtures` puts there, whatever task builds it. A file added with `files(...)`
+  is not resolved by the configuration and does not count. Where the classpath holds neither, the task fails with
+  `Found none of the main classes on the test runtime classpath of <task path>`. Add the directories to
+  `sourceSets.test.runtimeClasspath`. PIT then mutates the main classes even where the tests load them from another
+  file, such as the `jar` task's archive added with `files(...)`.
 - Do not run two Gradle builds in the same project at once.
