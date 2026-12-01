@@ -23,6 +23,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
@@ -198,7 +199,11 @@ public final class PitestRun {
     options.put("targetClasses", String.join(",", targetClasses));
     options.put("targetTests", targetTests == null ? ALL_TESTS : targetTests);
     // Only these entries are mutated, so a glob cannot reach a test class of the same name.
-    options.put("mutableCodePaths", paths(mutableCodePaths));
+    options.put("mutableCodePaths", codePathPatterns(mutableCodePaths));
+    // PIT splits --sourceDirs at commas, as it does --mutableCodePaths, and has no escape for them.
+    // It reads the source directories only for its HTML report and searches each fragment of a path
+    // that holds a comma as a directory of its own. That report then shows a mutated file without
+    // its source, or with the source of a file of the same name in another directory.
     options.put("sourceDirs", paths(sourceDirs));
     options.put("classPathFile", classPathFile.getAbsolutePath());
     // PIT otherwise puts its own launch classpath (commons-lang3, commons-text, ASM, jopt-simple)
@@ -245,6 +250,26 @@ public final class PitestRun {
     properties.put(ChangedLinesFile.REPOSITORY_PROPERTY, repository.getAbsolutePath());
     properties.put("file.encoding", FILE_ENCODING);
     return properties;
+  }
+
+  /**
+   * Returns the {@code --mutableCodePaths} value that matches each of the files exactly.
+   *
+   * <p>PIT splits the value at commas and reads each entry as a glob, or as a regular expression
+   * when it starts with {@code ~}. In either form it writes every {@code +} as {@code \+}, which
+   * inside a {@link Pattern#quote} literal matches a backslash and then a plus. Each entry is the
+   * path as such a literal with its commas and pluses written as {@code \x2C} and {@code \x2B}, so
+   * a path matches itself and nothing else, whatever punctuation it holds.
+   */
+  static String codePathPatterns(List<File> files) {
+    return files.stream()
+        .map(
+            file ->
+                "~"
+                    + Pattern.quote(file.getAbsolutePath())
+                        .replace(",", "\\E\\x2C\\Q")
+                        .replace("+", "\\E\\x2B\\Q"))
+        .collect(Collectors.joining(","));
   }
 
   private static String paths(List<File> files) {
