@@ -16,7 +16,9 @@
 package io.github.cribrodev;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
+import static org.gradle.testkit.runner.TaskOutcome.SKIPPED;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -24,6 +26,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import org.gradle.testkit.runner.BuildResult;
 import org.gradle.testkit.runner.GradleRunner;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -144,6 +147,45 @@ class PitestDiffMainClassesTest {
     writeBuild("id 'java-library'", "");
 
     assertContains(pitestDiff().build().getOutput(), SURVIVOR);
+  }
+
+  @Test
+  void aCachedPitestGraphMeasuresAChangeMadeAfterTheFirstRun() throws Exception {
+    String configured = "Configuring the PIT fixture";
+    writeBuild("id 'java-library'", "logger.quiet('" + configured + "')\n");
+    GradleRunner cached = pitestDiff()
+        .withArguments("--quiet", "pitestDiff", "-Pcribro.diffBase=HEAD", "--configuration-cache");
+
+    BuildResult noTargets = cached.build();
+    assertEquals(SKIPPED, noTargets.task(":pitestDiff").getOutcome(), noTargets::getOutput);
+    assertContains(noTargets.getOutput(), configured);
+
+    Path source = build.resolve("src/main/java/demo/Calc.java");
+    Files.writeString(source, Files.readString(source, UTF_8).replace("a > b", "a >= b"), UTF_8);
+
+    BuildResult withTarget = cached.build();
+    assertContains(withTarget.getOutput(), SURVIVOR);
+    assertFalse(withTarget.getOutput().contains(configured), withTarget::getOutput);
+  }
+
+  @Test
+  void pitestUsesChangesMadeByADependencyOfChangedLines() throws Exception {
+    writeBuild(
+        "id 'java-library'",
+        """
+        def source = layout.projectDirectory.file('src/main/java/demo/Calc.java').asFile
+        def editSource = tasks.register('editTrackedSource') {
+          doLast { source.text = source.text.replace('a > b', 'a >= b') }
+        }
+        tasks.named('compileJava') { dependsOn(editSource) }
+        tasks.named('changedLines') { dependsOn(editSource) }
+        """);
+
+    BuildResult withTarget = pitestDiff()
+        .withArguments("--quiet", "pitestDiff", "-Pcribro.diffBase=HEAD", "--configuration-cache")
+        .build();
+
+    assertContains(withTarget.getOutput(), SURVIVOR);
   }
 
   @Test

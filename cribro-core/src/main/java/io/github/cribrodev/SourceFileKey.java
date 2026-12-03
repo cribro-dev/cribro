@@ -48,9 +48,9 @@ public final class SourceFileKey {
 
   private SourceFileKey() {}
 
-  /** Returns the git pathspecs that select the source files cribro measures. */
+  /** Returns work-tree-relative Git pathspecs for the source files Cribro measures. */
   static List<String> pathspecs() {
-    return EXTENSIONS.stream().map(extension -> "*" + extension).collect(Collectors.toList());
+    return EXTENSIONS.stream().map(extension -> ":/*" + extension).collect(Collectors.toList());
   }
 
   /** Returns whether the path names a source file cribro measures, by its extension. */

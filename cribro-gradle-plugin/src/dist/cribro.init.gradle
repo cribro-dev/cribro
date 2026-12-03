@@ -1,6 +1,6 @@
 // Applies cribro to a build that does not apply it itself, which adds diffCoverage, changedLines, and
-// pitestDiff to every Java project, has `test` print diff coverage, and adds the `cribro` task that
-// prints how to use them:
+// pitestDiff to every Java project and has `test` print diff coverage in a Git work tree.
+// The `cribro` task prints how to use them:
 //   ./gradlew --init-script /path/to/cribro.init.gradle -q cribro
 // The plugin is read from a cribro.jar beside this script where there is one, and otherwise
 // version @version@ is resolved from the Gradle Plugin Portal; a -SNAPSHOT version needs the jar to apply cribro.

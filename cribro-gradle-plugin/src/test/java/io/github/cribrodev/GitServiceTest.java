@@ -16,8 +16,12 @@
 package io.github.cribrodev;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -48,6 +52,11 @@ class GitServiceTest {
   @TempDir Path directory;
 
   private GitService service() {
+    return service(null);
+  }
+
+  /** Returns the service, with the in-work-tree parameter left unset where it is null. */
+  private GitService service(Boolean inWorkTree) {
     Project project = ProjectBuilder.builder().withProjectDir(directory.toFile()).build();
     return project
         .getGradle()
@@ -55,8 +64,27 @@ class GitServiceTest {
         .registerIfAbsent(
             "git",
             GitService.class,
-            service -> service.getParameters().getRepositoryRoot().set(directory.toFile()))
+            service -> {
+              service.getParameters().getRepositoryRoot().set(directory.toFile());
+              service.getParameters().getInWorkTree().set(inWorkTree);
+            })
         .get();
+  }
+
+  @Test
+  void aFalseWorkTreeParameterPreventsTheServiceFromProvidingGit() throws Exception {
+    repositoryWithOneCommit();
+
+    assertNull(service(false).git(), "git() of a service with inWorkTree=false");
+  }
+
+  @Test
+  void onlyTheFirstTaskOfTheBuildReportsTheSkip() {
+    GitService service = service(false);
+
+    assertAll(
+        () -> assertTrue(service.firstToReportSkip(), "first call of firstToReportSkip()"),
+        () -> assertFalse(service.firstToReportSkip(), "second call of firstToReportSkip()"));
   }
 
   @Test

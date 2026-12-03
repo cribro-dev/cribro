@@ -16,6 +16,7 @@
 package io.github.cribrodev;
 
 import java.io.IOException;
+import java.nio.file.Files;
 import java.util.List;
 import org.gradle.api.DefaultTask;
 import org.gradle.api.file.ConfigurableFileCollection;
@@ -99,8 +100,7 @@ public abstract class DiffCoverageTask extends DefaultTask {
   /**
    * The name the build registers {@link GitService} under.
    *
-   * <p>The registration and this reference share the constant because a reference that names an
-   * unregistered service fails only in a build that runs the task, which no test here does.
+   * <p>The task references the service by name, so it shares the registration's constant.
    */
   public static final String GIT_SERVICE = "cribro.git";
 
@@ -119,6 +119,9 @@ public abstract class DiffCoverageTask extends DefaultTask {
   /**
    * Returns the text this run prints, which is empty where the change reached none of the module.
    *
+   * <p>Outside a Git work tree, returns the skip notice once per build. If a {@code changedLines}
+   * or {@code diffCoverage} task has already claimed the notice, returns an empty string.
+   *
    * <p>Returning the text rather than logging it is what lets a test read the report: the scope
    * line naming the ref that resolved, the message of a run that measured nothing, and the note
    * about a file that could not be read are all outcomes a caller can only otherwise infer.
@@ -128,7 +131,13 @@ public abstract class DiffCoverageTask extends DefaultTask {
    * modification time stands for when the execution data was recorded.
    */
   String describeRun() throws IOException {
-    return DiffCoverage.in(getGit().get().git())
+    GitService service = getGit().get();
+    Git git = service.git();
+    if (git == null) {
+      Files.deleteIfExists(getOutputFile().get().getAsFile().toPath());
+      return service.firstToReportSkip() ? DiffCoverage.notInWorkTree(service.directory()) : "";
+    }
+    return DiffCoverage.in(git)
         .baseRef(getBaseRef().getOrNull())
         .sourceRoots(getSourceRoots().get())
         .reports(List.copyOf(getReportFiles().getFiles()))

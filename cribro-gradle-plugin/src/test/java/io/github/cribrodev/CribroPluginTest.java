@@ -46,8 +46,8 @@ class CribroPluginTest {
   @TempDir Path directory;
 
   /**
-   * Returns a project in the temporary directory that applies the java plugin and cribro, with
-   * the gradle.properties given. Resolving a configuration locks files under the Gradle user home
+   * Returns a project that applies Java and cribro with the given properties and a fixed work-tree
+   * selection. Resolving a configuration locks files under the Gradle user home
    * for the life of the JVM, so that home lies under the build directory rather than in the
    * temporary directory, which JUnit deletes after the test.
    */
@@ -59,7 +59,11 @@ class CribroPluginTest {
             .withGradleUserHomeDir(new File("build/tmp/projectBuilderUserHome"))
             .build();
     project.getPluginManager().apply("java");
-    project.getPluginManager().apply(CribroPlugin.class);
+    CribroPlugin plugin = project.getObjects().newInstance(CribroPlugin.class);
+    File root = project.getProjectDir();
+    plugin.workTree(project.provider(() -> new Git.WorkTree(root, root)),
+        project.provider(() -> true));
+    plugin.apply(project);
     return project;
   }
 
@@ -74,8 +78,7 @@ class CribroPluginTest {
   class TheSourceRoots {
 
     /**
-     * Returns the roots changedLines reads. The temporary directory lies in no repository, so they
-     * are relative to the project directory.
+     * Returns the roots changedLines reads, relative to the temporary work tree.
      */
     private List<String> roots(Project project) {
       return project

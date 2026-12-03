@@ -10,7 +10,7 @@ which can differ from the directory: pgjdbc's `pgjdbc/` directory is `:postgresq
 {{gradlew}} <project>:test
 ```
 
-`test` ends with a block like this:
+With automatic diff coverage enabled in a Git work tree, `test` prints a report like this when a base resolves.
 
 ```text
 Diff coverage against origin/master (95aa87fb8), from :postgresql:test --tests *PgBufferedOutputStreamTest
@@ -25,6 +25,12 @@ Diff coverage against origin/master (95aa87fb8), from :postgresql:test --tests *
 
 Total: 6/7 changed lines executed, 3/4 branches covered.
 Uncovered changed code: 2 lines (1 not executed, 1 with an untaken branch)
+```
+
+Outside a Git work tree, such as in an exported source release, an enabled test build prints this notice once.
+
+```text
+Diff coverage: skipped, since /tmp/cribro-export is not in a git work tree.
 ```
 
 Each uncovered line is a test you have not written yet, or a line you can justify leaving untested. The counts reflect
@@ -126,12 +132,17 @@ The changed lines are the diff between the working tree and the merge base of `H
 `origin/HEAD`, `origin/main`, or `origin/master`. An upstream that is this branch pushed to a fork is skipped. For a
 stacked change, pass the parent branch: `-Pcribro.diffBase=<parent>`.
 
+Cribro discovers the work tree from the build directory in ordinary clones and linked worktrees, including nested
+builds. A source archive outside a work tree skips diff coverage and mutation testing, with or without Git installed.
+The project's own JaCoCo report and verification tasks still run. If cribro applies JaCoCo, `jacocoTestReport` and
+`jacocoTestCoverageVerification` skip in an archive, including when requested by name.
+
 ## Properties
 
 | Property | Default | Effect |
 | --- | --- | --- |
 | `-Pcribro.diffBase=<ref>` | upstream, then `origin/HEAD`, `origin/main`, `origin/master` | The base of both reports |
-| `-Pcribro.diffCoverageEnabled=false` | on | Runs `test` without JaCoCo and skips the report |
+| `-Pcribro.diffCoverageEnabled=false` | on | Skips automatic diff coverage. In a Git work tree the JaCoCo agent on `test` starts disabled. A later `afterProject` action can enable it |
 | `-Pcribro.diffCoverageShowAll` | off | Prints the whole coverage report to the console |
 | `-Pcribro.diffCoverageMaxFiles=<n>`, `-Pcribro.diffCoverageMaxLinesPerFile=<n>`, `-Pcribro.diffCoverageMaxLines=<n>` | `10`, `10`, `50` | How much of the coverage report the console shows |
 | `-Pcribro.pitestTargetTests=<globs>` | every test (`~.*`) | Tests allowed to kill a mutant |
@@ -142,7 +153,7 @@ stacked change, pass the parent branch: `-Pcribro.diffBase=<parent>`.
 | `-Pcribro.pitestMaxFiles=<n>`, `-Pcribro.pitestMaxLinesPerFile=<n>`, `-Pcribro.pitestMaxLines=<n>` | `10`, `20`, `50` | How much of the mutation report the console shows |
 | `-Pcribro.pitestVersion=<v>` | `{{pitestVersion}}` | PIT version |
 | `-Pcribro.pitestPlugins=<coordinates>` | none | Further PIT plugins on PIT's classpath, comma-separated, such as `com.arcmutate:pitest-kotlin-plugin:1.5.2` |
-| `-Pcribro.jacocoVersion=<v>` | the build's, else `{{jacocoVersion}}` | JaCoCo version for the test JVM |
+| `-Pcribro.jacocoVersion=<v>` | the build's, else `{{jacocoVersion}}` | JaCoCo version for the test JVM in a Git work tree. In a source archive that applies JaCoCo, set `jacoco.toolVersion` |
 
 The tests PIT runs need JDK 11 or later.
 

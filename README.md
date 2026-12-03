@@ -4,8 +4,8 @@
 [![Gradle Plugin Portal](https://img.shields.io/gradle-plugin-portal/v/io.github.cribro-dev.cribro)](https://plugins.gradle.org/plugin/io.github.cribro-dev.cribro)
 
 cribro reports which lines a branch changed that no test executes, and which changed lines no test would notice
-breaking. It works in Gradle and Maven builds with Java or Kotlin sources: `test` ends with a diff coverage report from
-JaCoCo, and a separate task runs PIT mutation testing on the changed lines only. The reports are plain text sized for
+breaking. In a Git work tree, `test` in a Gradle or Maven build ends with a diff coverage report from JaCoCo, and a
+separate task runs PIT mutation testing on changed Java or Kotlin lines only. The reports are plain text sized for
 an AI agent, so an agent that changed the code reads them in the build output and writes the tests that are missing.
 There is no HTML report of its own.
 
@@ -51,9 +51,9 @@ changes.
 
 ## Gradle
 
-For a Gradle build, cribro is a settings plugin, `io.github.cribro-dev.cribro`. It attaches JaCoCo to the `test`
-task of every Java project, which then ends with the diff coverage report, and adds a `pitestDiff` task that runs PIT
-on the changed lines.
+For a Gradle build, cribro is a settings plugin, `io.github.cribro-dev.cribro`. In a Git work tree, it attaches JaCoCo
+to the `test` task of every Java project and prints a diff coverage report. The `pitestDiff` task runs PIT on the
+changed lines.
 
 ### Gradle requirements
 
@@ -99,7 +99,8 @@ script on a one-class build with both Gradle 8.14.3 and its tests on JDK 11.
 
    ```markdown
    After changing the Java or Kotlin sources under `src/main` of a module, run `./gradlew <project>:test`, where
-   `<project>` is that module's Gradle project path, such as `:app`, and act on the diff coverage report it prints.
+   `<project>` is that module's Gradle project path, such as `:app`. Act on the diff coverage report. If `test` prints
+   `Diff coverage: skipped`, stop before running mutation testing.
    Once the changed lines are covered, run `./gradlew <project>:pitestDiff -Pcribro.pitestTargetTests=<test classes>`
    and act on the mutants it reports; `test` does not run it.
    Mark an uncovered line that is unreachable or not worth a test with `// diff-coverage: ignore -- <reason>`, and a
@@ -252,25 +253,35 @@ is `:postgresql`. The guide lists the paths. For the root project, the task path
 The plugin registers `cribro` on the root project, and adds a `cribroProjectElements` configuration to every project;
 `cribro` resolves that configuration of each project to list the projects that have the tasks. Applied as a settings
 plugin or through the init script, cribro works with Isolated Projects, tried on Gradle 9.8.2. On Gradle 8, Isolated
-Projects fails the `cribro` task where a subproject has the same group and name as the root project. For every project
-with the `java` plugin, it:
+Projects fails the `cribro` task where a subproject has the same group and name as the root project.
 
-- applies `jacoco`, enables it on the `test` task, and has `test` finalized by `jacocoTestReport` with the XML report,
-  then by `diffCoverage`. These override the build's own settings after its scripts run, so a build that disables
-  JaCoCo still gets the report. A setting made in an `afterEvaluate` action, or in a `gradle.afterProject` action
-  registered after cribro, runs after the overrides and wins. Where the build does not apply `jacoco` itself, the
-  other `Test` tasks run without it;
-- replaces the JaCoCo version only where it is Gradle's bundled default and older than 0.8.16;
-- registers `changedLines` and `pitestDiff`, and a `cribroPitest` configuration with `pitest-command-line`, plus
-  `pitest-junit5-plugin` when `test` uses the JUnit Platform, plus `junit-platform-launcher` when the tests do not
-  bring one;
-- runs PIT in a separate JVM from the `test` task's launcher, with its JVM arguments and system properties.
+For every project with the `java` plugin, cribro applies `jacoco`, registers `diffCoverage`, `changedLines` and
+`pitestDiff`, and adds the `cribroPitest` dependency configuration. In a Git work tree, it:
+
+- enables the JaCoCo agent on `test` when automatic diff coverage is enabled. It finalizes `test` with
+  `jacocoTestReport` and its XML report, then with `diffCoverage`.
+- uses its newer JaCoCo version when the project still uses Gradle's bundled default.
+- adds `pitest-command-line` and, for JUnit Platform tests, `pitest-junit5-plugin`. It also adds
+  `junit-platform-launcher` when the tests need one. PIT uses the `test` task's launcher, JVM arguments, and system
+  properties in a separate process.
+
+Cribro discovers Git from the build directory in ordinary clones and linked worktrees, including nested builds.
+Eagerly realizing a coverage task can trigger Git discovery during configuration.
+A `gradle.afterProject` action registered after cribro can override its JaCoCo settings. With automatic diff
+coverage disabled, such an action can still enable the agent for the project's own coverage.
+
+Outside a Git work tree, `changedLines` writes a skip header. `pitestDiff` clears its previous results and skips
+without resolving PIT.
+If the project applies JaCoCo itself, its coverage runs with the project's settings. When cribro applies JaCoCo,
+the standard report and verification tasks skip in the archive, including when requested by name. Cribro leaves its
+agent off by default. An archive test build or an explicit report invocation clears the previous Cribro-owned
+JaCoCo XML. With automatic diff coverage enabled, a test build prints the skip notice once.
 
 ## Maven
 
-For a Maven build, cribro is a Maven extension and plugin, `io.github.cribro-dev:cribro-maven-plugin`. Loaded as an
-extension, it attaches JaCoCo to the tests of surefire's `default-test` execution and prints the diff coverage report
-before Maven's build summary. Its goal `cribro:pitest-diff` runs PIT on the changed lines.
+For a Maven build, cribro is a Maven extension and plugin, `io.github.cribro-dev:cribro-maven-plugin`. In a Git work
+tree, the extension attaches JaCoCo to the tests of Surefire's `default-test` execution and prints the diff coverage
+report before Maven's build summary. Its goal `cribro:pitest-diff` runs PIT on the changed lines.
 
 ### Maven requirements
 
@@ -311,8 +322,8 @@ Tried on Guava, whose tests live in `guava-tests` and test the code of `guava`, 
 
    ```markdown
    After changing the Java or Kotlin sources under `src/main` of a module, run `mvn -pl <module> -am test`, where
-   `<module>` is the module whose tests exercise the change, such as `:app`, and act on the diff coverage report it
-   prints.
+   `<module>` is the module whose tests exercise the change, such as `:app`. Act on the diff coverage report. If
+   `test` prints `Diff coverage: skipped`, stop before running mutation testing.
    Once the changed lines are covered, run
    `mvn -pl <module> -am test-compile cribro:pitest-diff -Dcribro.pitestTargetTests=<test classes>` and act on the
    mutants it reports; `test` does not run it.
@@ -390,13 +401,17 @@ the Gradle ones with `-D` in place of `-P`.
 
 ### What cribro changes in a Maven build
 
-Loaded as an extension, cribro:
+Loaded as an extension in a Git work tree, cribro:
 
 - adds a JaCoCo agent to the `argLine` of surefire's `default-test` execution just before it runs, whatever the POM
   sets there. Where the `argLine` already attaches a JaCoCo agent, as `jacoco-maven-plugin`'s `prepare-agent` does,
   cribro reads that agent's file instead;
-- writes `target/cribro/jacoco.xml` and `target/cribro/diff-coverage.txt` in each module the change reached;
-- declares `cribro-maven-plugin` in every module that does not declare it, so that the `cribro:` prefix resolves.
+- writes `target/cribro/jacoco.xml` and `target/cribro/diff-coverage.txt` in each module the change reached.
+
+Outside a Git work tree, cribro honors the POM's JaCoCo configuration and skips diff coverage and mutation testing.
+With automatic diff coverage enabled, a build that records Surefire's `default-test` execution prints the skip
+notice once before the summary. The extension declares
+`cribro-maven-plugin` in every module that does not declare it, so that the `cribro:` prefix resolves in any layout.
 
 `cribro:pitest-diff` runs PIT in a separate JVM, with the classpath, JVM, `argLine`, system properties, environment
 variables, working directory, groups, includes, and excludes of surefire's `default-test` execution.

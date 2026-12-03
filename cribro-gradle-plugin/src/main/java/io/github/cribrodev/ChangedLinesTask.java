@@ -56,7 +56,17 @@ public abstract class ChangedLinesTask extends DefaultTask {
 
   @TaskAction
   public void write() throws IOException {
-    Git git = getGit().get().git();
+    GitService service = getGit().get();
+    Git git = service.git();
+    if (git == null) {
+      if (service.firstToReportSkip()) {
+        // QUIET, as diffCoverage prints it: whichever task runs first prints the line for both.
+        getLogger().quiet(DiffCoverage.notInWorkTree(service.directory()));
+      }
+      ChangedLinesFile.write(
+          getOutputFile().get().getAsFile().toPath(), List.of("not in a git work tree"), List.of());
+      return;
+    }
     ChangedLines diff = git.changedLines(getBaseRef().getOrNull());
     if (diff == null) {
       getLogger().warn("No base ref resolved, so no line counts as changed. {}",

@@ -99,11 +99,12 @@ public final class ChangedLines {
    * explicit ref, the upstream branch is tried, then the default branches of {@code origin}.
    *
    * @param explicit the ref the caller named, or null
-   * @throws CribroException where the explicit ref does not resolve, because diffing against
-   *     something else would report the wrong lines as changed
+   * @throws CribroException where Git cannot start, a diff fails, or the explicit ref does not
+   *     resolve
    */
   public static ChangedLines measure(Git git, String explicit) {
     if (explicit != null && !resolves(git, explicit)) {
+      git.output("rev-parse", "--git-dir");
       throw new CribroException(BASE_PROPERTY + " " + explicit + " does not resolve to a commit");
     }
     String upstream = git.outputOrNull(UPSTREAM_NAME);
@@ -200,6 +201,7 @@ public final class ChangedLines {
                 "diff",
                 "--unified=0",
                 "--no-color",
+                "--no-relative",
                 "--src-prefix=a/",
                 "--dst-prefix=b/",
                 base,
@@ -230,7 +232,8 @@ public final class ChangedLines {
     // this JVM can open, and the file would be reported as unreadable rather than measured.
     List<String> lsFiles =
         new ArrayList<>(
-            List.of("-c", "core.quotePath=false", "ls-files", "--others", "--exclude-standard", "--"));
+            List.of(
+                "-c", "core.quotePath=false", "ls-files", "--full-name", "--others", "--exclude-standard", "--"));
     lsFiles.addAll(SourceFileKey.pathspecs());
     String untracked = git.output(lsFiles.toArray(new String[0]));
     if (untracked.isEmpty()) {

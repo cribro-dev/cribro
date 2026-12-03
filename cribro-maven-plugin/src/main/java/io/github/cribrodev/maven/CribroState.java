@@ -77,6 +77,11 @@ final class CribroState {
     return ordered;
   }
 
+  /** Checks for an archive without starting Git when no execution needed coverage. */
+  synchronized boolean isOutsideWorkTree() {
+    return gitLookedUp ? git == null : !Git.hasWorkTreeMetadata(topDirectory);
+  }
+
   /**
    * Returns git in the repository that holds the build's top directory, or null where none does.
    * Every goal of the session shares the instance, so the session runs each git command, and
@@ -85,8 +90,8 @@ final class CribroState {
   synchronized Git git() {
     if (!gitLookedUp) {
       gitLookedUp = true;
-      File root = Git.findRepositoryRoot(topDirectory);
-      git = root != null ? new Git(root) : null;
+      Git.WorkTree workTree = Git.selectWorkTree(topDirectory, System.getenv());
+      git = workTree == null ? null : new Git(workTree);
     }
     return git;
   }

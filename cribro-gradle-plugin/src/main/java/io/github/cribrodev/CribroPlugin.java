@@ -26,8 +26,11 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.Callable;
+import java.util.stream.Collectors;
+import org.gradle.api.Named;
 import org.gradle.api.Plugin;
 import org.gradle.api.Project;
+import org.gradle.api.artifacts.ArtifactCollection;
 import org.gradle.api.artifacts.Configuration;
 import org.gradle.api.artifacts.ModuleVersionIdentifier;
 import org.gradle.api.artifacts.ResolvableDependencies;
@@ -39,29 +42,35 @@ import org.gradle.api.attributes.Usage;
 import org.gradle.api.plugins.JavaPlugin;
 import org.gradle.api.provider.Provider;
 import org.gradle.api.provider.ProviderFactory;
+import org.gradle.api.tasks.Delete;
+import org.gradle.api.tasks.Internal;
+import org.gradle.api.tasks.Nested;
+import org.gradle.api.tasks.Optional;
 import org.gradle.api.tasks.SourceSet;
 import org.gradle.api.tasks.SourceSetContainer;
 import org.gradle.api.tasks.TaskProvider;
 import org.gradle.api.tasks.testing.Test;
 import org.gradle.api.tasks.testing.junitplatform.JUnitPlatformOptions;
 import org.gradle.language.base.plugins.LifecycleBasePlugin;
+import org.gradle.process.CommandLineArgumentProvider;
 import org.gradle.testing.jacoco.plugins.JacocoPlugin;
 import org.gradle.testing.jacoco.plugins.JacocoPluginExtension;
 import org.gradle.testing.jacoco.plugins.JacocoTaskExtension;
+import org.gradle.testing.jacoco.tasks.JacocoBase;
+import org.gradle.testing.jacoco.tasks.JacocoCoverageVerification;
 import org.gradle.testing.jacoco.tasks.JacocoReport;
 import org.gradle.util.GradleVersion;
 
 /**
  * Adds {@code diffCoverage}, {@code changedLines}, and {@code pitestDiff} to every project that
- * applies the {@code java} plugin, which the Kotlin JVM plugin does too, and has the {@code test}
- * task report which of the lines the branch changed it executed. Every project, Java or not, gets
- * the {@code cribroProjectElements} configuration, which tells the {@code cribro} task whether the
- * project applies the java plugin.
+ * applies the {@code java} plugin, which the Kotlin JVM plugin does too. With automatic diff
+ * coverage enabled in a Git work tree, {@code test} reports which changed lines it executed.
+ * Every project gets the {@code cribroProjectElements} configuration, which tells the
+ * {@code cribro} task whether the project applies the Java plugin.
  *
  * <p>{@link CribroSettingsPlugin} applies it, often from an init script to a build that knows
- * nothing about it, so it overrides the build's own JaCoCo settings for the {@code test} task: a
- * build that applies JaCoCo with the report switched off still gets the per-module XML report that
- * diff coverage reads.
+ * nothing about it. With automatic diff coverage enabled in a Git work tree, it overrides the
+ * build's JaCoCo settings for {@code test} to produce the per-module XML report.
  */
 public abstract class CribroPlugin implements Plugin<Project> {
 
@@ -87,6 +96,10 @@ public abstract class CribroPlugin implements Plugin<Project> {
   static final String JACOCO_VERSION = Versions.jacoco();
 
   private final List<Runnable> pendingOverrides = new ArrayList<>();
+
+  private Provider<Git.WorkTree> buildWorkTree;
+
+  private Provider<Boolean> checkoutMetadata;
 
   /** Whether {@link #projectEvaluated()} has run. */
   private boolean evaluated;
@@ -131,13 +144,18 @@ public abstract class CribroPlugin implements Plugin<Project> {
         .withType(
             JavaPlugin.class,
             java -> {
-              Runnable overrides = configure(project);
+              Runnable overrides = configure(project, buildWorkTree, checkoutMetadata);
               if (evaluated) {
                 overrides.run();
               } else {
                 pendingOverrides.add(overrides);
               }
             });
+  }
+
+  void workTree(Provider<Git.WorkTree> workTree, Provider<Boolean> checkoutMetadata) {
+    buildWorkTree = workTree;
+    this.checkoutMetadata = checkoutMetadata;
   }
 
   /**
@@ -153,11 +171,22 @@ public abstract class CribroPlugin implements Plugin<Project> {
   }
 
   /** Registers the tasks and returns the overrides of the build's own settings. */
-  private static Runnable configure(Project project) {
+  private static Runnable configure(
+      Project project, Provider<Git.WorkTree> buildWorkTree, Provider<Boolean> checkoutMetadata) {
     ProviderFactory providers = project.getProviders();
+    File buildRoot = project.getRootDir().getAbsoluteFile();
+    Provider<Git.WorkTree> selection =
+        buildWorkTree != null
+            ? buildWorkTree
+            : providers.of(
+                GitWorkTree.class, spec -> spec.getParameters().getBuildRoot().set(buildRoot));
+    Provider<Boolean> inWorkTree = selection.map(tree -> true).orElse(false);
+    Provider<Boolean> metadata = checkoutMetadata != null ? checkoutMetadata : providers.of(
+        GitWorkTree.Metadata.class, spec -> spec.getParameters().getBuildRoot().set(buildRoot));
+    Provider<File> repositoryRoot = selection.map(Git.WorkTree::root).orElse(buildRoot);
     // -Pcribro.diffCoverageEnabled=false keeps the tasks and drops the instrumentation of `test`, which
     // costs about 20% of its wall time, for a run that is not about coverage.
-    boolean diffCoverageEnabled =
+    boolean diffCoverageRequested =
         providers
             .gradleProperty("cribro.diffCoverageEnabled")
             .map(it -> it.isEmpty() || Boolean.parseBoolean(it))
@@ -166,14 +195,17 @@ public abstract class CribroPlugin implements Plugin<Project> {
 
     String jacocoVersion = providers.gradleProperty("cribro.jacocoVersion").getOrNull();
 
-    File repositoryRoot = repositoryRoot(project.getRootDir());
     project
         .getGradle()
         .getSharedServices()
         .registerIfAbsent(
             DiffCoverageTask.GIT_SERVICE,
             GitService.class,
-            spec -> spec.getParameters().getRepositoryRoot().set(repositoryRoot));
+            spec -> {
+              spec.getParameters().getRepositoryRoot().fileProvider(repositoryRoot);
+              spec.getParameters().getWorkTree().set(selection);
+              spec.getParameters().getInWorkTree().set(inWorkTree);
+            });
 
     SourceSetContainer sourceSets = project.getExtensions().getByType(SourceSetContainer.class);
     SourceSet main = sourceSets.getByName(SourceSet.MAIN_SOURCE_SET_NAME);
@@ -183,12 +215,12 @@ public abstract class CribroPlugin implements Plugin<Project> {
     Provider<List<String>> mainSourceRoots =
         providers.provider(
             () -> {
-              Path root = repositoryRoot.toPath();
+              File root = repositoryRoot.get();
               List<String> roots = new ArrayList<>();
               for (File dir : sourceDirs(main)) {
-                Path path = dir.toPath().toAbsolutePath().normalize();
-                if (path.startsWith(root)) {
-                  roots.add(root.relativize(path).toString().replace(File.separatorChar, '/'));
+                Path relative = SourceLines.relativeTo(root, dir);
+                if (relative != null) {
+                  roots.add(relative.toString().replace(File.separatorChar, '/'));
                 }
               }
               return roots;
@@ -208,20 +240,22 @@ public abstract class CribroPlugin implements Plugin<Project> {
                   task.setDescription(
                       "Reports which of the lines this branch changed the last test run executed");
                   task.setGroup(LifecycleBasePlugin.VERIFICATION_GROUP);
-                  // Read without a dependency on jacocoTestReport, so that running diffCoverage on its
-                  // own reports on the last test run instead of running the tests again.
-                  task.getReportFiles()
-                      .from(
-                          providers.provider(
-                              () ->
-                                  project
-                                      .getTasks()
-                                      .named("jacocoTestReport", JacocoReport.class)
-                                      .get()
-                                      .getReports()
-                                      .getXml()
-                                      .getOutputLocation()
-                                      .get()));
+                  if (inWorkTree.get()) {
+                    // Read without a dependency on jacocoTestReport, so that running diffCoverage on its
+                    // own reports on the last test run instead of running the tests again.
+                    task.getReportFiles()
+                        .from(
+                            providers.provider(
+                                () ->
+                                    project
+                                        .getTasks()
+                                        .named("jacocoTestReport", JacocoReport.class)
+                                        .get()
+                                        .getReports()
+                                        .getXml()
+                                        .getOutputLocation()
+                                        .get()));
+                  }
                   task.getSourceRoots().set(mainSourceRoots);
                   // A filtered run leaves the rest of the change looking unexecuted, so the scope is
                   // printed beside the counts rather than left for the reader to remember.
@@ -246,60 +280,8 @@ public abstract class CribroPlugin implements Plugin<Project> {
                 });
 
     Runnable overrides =
-        () -> {
-          // JaCoCo is applied only now, so that the build's own scripts show whether it uses it.
-          boolean buildAppliesJacoco = project.getPluginManager().hasPlugin("jacoco");
-          project.getPluginManager().apply(JacocoPlugin.class);
-          JacocoPluginExtension jacoco =
-              project.getExtensions().getByType(JacocoPluginExtension.class);
-          // The JaCoCo that Gradle bundles lags behind the JDKs that tests run on, so a build that
-          // names no version of its own gets one that reads current class files.
-          String bundled = bundledJacocoVersion(JacocoPlugin.class);
-          if (jacocoVersion != null) {
-            jacoco.setToolVersion(jacocoVersion);
-          } else if (bundled == null) {
-            project
-                .getLogger()
-                .info(
-                    "cribro left the JaCoCo version at {}, since Gradle {} has no public"
-                        + " JacocoPlugin.DEFAULT_JACOCO_VERSION to tell its default from a version"
-                        + " the build chose; set cribro.jacocoVersion to choose one",
-                    jacoco.getToolVersion(),
-                    GradleVersion.current().getVersion());
-          } else if (bundled.equals(jacoco.getToolVersion())
-              && compareVersions(jacoco.getToolVersion(), JACOCO_VERSION) < 0) {
-            jacoco.setToolVersion(JACOCO_VERSION);
-          }
-          if (!buildAppliesJacoco) {
-            // JaCoCo instruments every Test task once applied, and only `test` feeds the report;
-            // the others, such as integration or multi-JDK runs, would pay the cost for nothing.
-            project
-                .getTasks()
-                .withType(Test.class)
-                .matching(t -> !t.getName().equals(JavaPlugin.TEST_TASK_NAME))
-                .configureEach(
-                    t -> t.getExtensions().getByType(JacocoTaskExtension.class).setEnabled(false));
-          }
-          TaskProvider<JacocoReport> jacocoTestReport =
-              project.getTasks().named("jacocoTestReport", JacocoReport.class);
-          testTask.configure(
-              t -> {
-                t.getExtensions().getByType(JacocoTaskExtension.class).setEnabled(diffCoverageEnabled);
-                if (diffCoverageEnabled) {
-                  // Running the report as part of the test run keeps the XML in step with the
-                  // execution data, so diffCoverage cannot read line numbers from an earlier run.
-                  t.finalizedBy(jacocoTestReport);
-                }
-              });
-          jacocoTestReport.configure(
-              r -> {
-                r.setEnabled(diffCoverageEnabled);
-                r.getReports().getXml().getRequired().set(true);
-                if (diffCoverageEnabled) {
-                  r.finalizedBy(diffCoverage);
-                }
-              });
-        };
+        () -> configureJacoco(
+            project, testTask, diffCoverage, inWorkTree, metadata, diffCoverageRequested, jacocoVersion);
 
     TaskProvider<ChangedLinesTask> changedLines =
         project
@@ -363,6 +345,26 @@ public abstract class CribroPlugin implements Plugin<Project> {
             task -> {
               task.setDescription("Runs PIT mutation testing over the lines this branch changed");
               task.setGroup(LifecycleBasePlugin.VERIFICATION_GROUP);
+              task.getChangedLinesFile().set(changedLines.flatMap(ChangedLinesTask::getOutputFile));
+              task.getReportDir()
+                  .set(project.getLayout().getBuildDirectory().dir("reports/pitest-diff"));
+              task.getRepositoryRoot().fileProvider(repositoryRoot);
+              boolean checkout = inWorkTree.get();
+              task.onlyIf(
+                  checkout
+                      ? "the branch changed lines of a class in the main sources of this module"
+                      : "the build is in a git work tree",
+                  it -> {
+                    try {
+                      return ((PitestDiffTask) it).hasTargetsOrClearsReports(checkout);
+                    } catch (IOException e) {
+                      throw new UncheckedIOException(e);
+                    }
+                  });
+              if (!checkout) {
+                // Configuration cache serialization resolves task inputs before checking onlyIf.
+                return;
+              }
               // Read while pitestDiff is configured: a provider derived from the test task's
               // provider would make pitestDiff run the whole test suite first.
               Test t = testTask.get();
@@ -373,10 +375,15 @@ public abstract class CribroPlugin implements Plugin<Project> {
               task.getLeftOutJvmArgs().set(jvmArgs.map(PitestJvmArgs::leftOutByReason));
               // PIT runs the tests on the JVM the `test` task runs them on.
               task.getJavaLauncher().set(t.getJavaLauncher());
-              task.getPitestClasspath().from(pitest);
-              // This jar carries the changed-lines interceptor and the mutants listener.
-              task.getPitestClasspath().from(pluginJar());
-              task.getChangedLinesFile().set(changedLines.flatMap(ChangedLinesTask::getOutputFile));
+              // The configuration cache can resolve PIT before changedLines writes its result.
+              // Only a task that has targets needs to report an unresolved PIT dependency.
+              ArtifactCollection pitArtifacts = pitest.getIncoming()
+                  .artifactView(view -> view.setLenient(true)).getArtifacts();
+              task.getPitestDependencyFailures().set(providers.provider(
+                  () -> pitArtifacts.getFailures().stream().map(Throwable::getMessage)
+                      .collect(Collectors.toList())));
+              // The plugin jar carries the changed-lines interceptor and the mutants listener.
+              task.getPitestClasspath().from(pitArtifacts.getArtifactFiles(), pluginJar());
               task.getTestRuntimeClasspath().from(test.getRuntimeClasspath());
               // pitest-junit5-plugin leaves the launcher to the tests, and a Gradle 8 build may
               // rely on the launcher Gradle injects into the test JVM, which PIT never sees. PIT
@@ -390,9 +397,6 @@ public abstract class CribroPlugin implements Plugin<Project> {
               task.getMainClassesDirs().from(main.getOutput().getClassesDirs());
               task.getMainArtifacts().from(mainVariantArtifacts(testRuntime));
               task.getMainSourceDirs().from((Callable<Set<File>>) () -> sourceDirs(main));
-              task.getReportDir()
-                  .set(project.getLayout().getBuildDirectory().dir("reports/pitest-diff"));
-              task.getRepositoryRoot().set(repositoryRoot);
               task.getTargetTests().set(providers.gradleProperty("cribro.pitestTargetTests"));
               task.getMutators()
                   .set(
@@ -411,15 +415,6 @@ public abstract class CribroPlugin implements Plugin<Project> {
               task.getMaxLinesPerFile().set(intProperty(providers, "cribro.pitestMaxLinesPerFile", 20));
               task.getMaxLines().set(intProperty(providers, "cribro.pitestMaxLines", 50));
               task.getShowAll().set(flag(providers, "cribro.pitestShowAll"));
-              task.onlyIf(
-                  "the branch changed lines of a class in the main sources of this module",
-                  it -> {
-                    try {
-                      return ((PitestDiffTask) it).hasTargetClasses();
-                    } catch (IOException e) {
-                      throw new UncheckedIOException(e);
-                    }
-                  });
             });
     return overrides;
   }
@@ -499,6 +494,157 @@ public abstract class CribroPlugin implements Plugin<Project> {
     }
   }
 
+  private static void configureJacoco(
+      Project project,
+      TaskProvider<Test> testTask,
+      TaskProvider<DiffCoverageTask> diffCoverage,
+      Provider<Boolean> inWorkTree,
+      Provider<Boolean> checkoutMetadata,
+      boolean diffCoverageRequested,
+      String jacocoVersion) {
+    // Apply after the build scripts so we can tell whether the project owns its JaCoCo setup.
+    boolean buildAppliesJacoco = project.getPluginManager().hasPlugin("jacoco");
+    if (!buildAppliesJacoco) {
+      project.getPluginManager().apply(JacocoPlugin.class);
+      project.getTasks().withType(Test.class).configureEach(t -> {
+        JacocoTaskExtension agent = t.getExtensions().getByType(JacocoTaskExtension.class);
+        keepJacocoAgentLazy(project.getProviders(), t, agent);
+        if (!JavaPlugin.TEST_TASK_NAME.equals(t.getName())) {
+          agent.setEnabled(false);
+        }
+      });
+    }
+    JacocoPluginExtension jacoco = project.getExtensions().getByType(JacocoPluginExtension.class);
+    // Gradle may realize Test while applying JaCoCo. Set defaults without starting Git.
+    boolean checkout = checkoutMetadata.get();
+    boolean overrideJacoco = !buildAppliesJacoco || checkout;
+    if (overrideJacoco) {
+      configureJacocoVersion(project, jacoco, jacocoVersion);
+    }
+    TaskProvider<JacocoReport> jacocoTestReport =
+        project.getTasks().named("jacocoTestReport", JacocoReport.class);
+    ProviderFactory providers = project.getProviders();
+    TaskProvider<Delete> removeOldJacocoXml = buildAppliesJacoco ? null : project.getTasks().register(
+          "cribroRemoveOldJacocoXml",
+          Delete.class,
+          cleanup -> cleanup.delete(providers.provider(
+              () -> jacocoTestReport.get().getReports().getXml().getOutputLocation().get().getAsFile())));
+    if (removeOldJacocoXml != null) {
+      diffCoverage.configure(report -> {
+        if (!inWorkTree.get()) {
+          report.dependsOn(removeOldJacocoXml);
+        }
+      });
+      jacocoTestReport.configure(report -> {
+        if (!inWorkTree.get()) {
+          report.dependsOn(removeOldJacocoXml);
+        }
+      });
+    }
+    testTask.configure(t -> {
+      JacocoTaskExtension agent = t.getExtensions().getByType(JacocoTaskExtension.class);
+      if (overrideJacoco) {
+        agent.setEnabled(checkout && diffCoverageRequested);
+      }
+      if (!diffCoverageRequested && !checkout && removeOldJacocoXml != null) {
+        t.dependsOn(removeOldJacocoXml);
+      }
+      t.finalizedBy(providers.provider(() -> {
+        if (!diffCoverageRequested) {
+          return List.of();
+        }
+        // A build script can realize test even for help. Select its finalizer with the task graph.
+        if (inWorkTree.get()) {
+          return List.of(jacocoTestReport);
+        }
+        return List.of(diffCoverage);
+      }));
+    });
+    jacocoTestReport.configure(report -> {
+      if (buildAppliesJacoco ? overrideJacoco : inWorkTree.get()) {
+        report.setEnabled(diffCoverageRequested);
+        report.getReports().getXml().getRequired().set(true);
+        if (diffCoverageRequested) {
+          report.finalizedBy(providers.provider(
+              () -> inWorkTree.get() ? List.of(diffCoverage) : List.of()));
+        }
+      } else if (!buildAppliesJacoco) {
+        disableJacocoTask(project, report);
+      }
+    });
+    if (!buildAppliesJacoco) {
+      project.getTasks().named("jacocoTestCoverageVerification", JacocoCoverageVerification.class)
+          .configure(verification -> {
+            if (!inWorkTree.get()) {
+              disableJacocoTask(project, verification);
+            }
+          });
+    }
+  }
+
+  private static void disableJacocoTask(Project project, JacocoBase task) {
+    task.setEnabled(false);
+    task.setJacocoClasspath(project.files());
+  }
+
+  private static void keepJacocoAgentLazy(
+      ProviderFactory providers, Test task, JacocoTaskExtension extension) {
+    var arguments = task.getJvmArgumentProviders().listIterator();
+    while (arguments.hasNext()) {
+      CommandLineArgumentProvider argument = arguments.next();
+      if (argument instanceof Named && "jacocoAgent".equals(((Named) argument).getName())) {
+        // The configuration cache snapshots the provider's value, so a disabled agent stays lazy.
+        arguments.set(new LazyJacocoAgent(providers.provider(
+            () -> extension.isEnabled() ? argument : null)));
+        return;
+      }
+    }
+  }
+
+  /** Exposes Gradle's agent and its task inputs only when the test enables instrumentation. */
+  public static final class LazyJacocoAgent implements CommandLineArgumentProvider, Named {
+    private final Provider<CommandLineArgumentProvider> agent;
+
+    private LazyJacocoAgent(Provider<CommandLineArgumentProvider> agent) {
+      this.agent = agent;
+    }
+
+    @Nested
+    @Optional
+    public Provider<CommandLineArgumentProvider> getAgent() {
+      return agent;
+    }
+
+    @Override
+    @Internal
+    public String getName() {
+      return "jacocoAgent";
+    }
+
+    @Override
+    public Iterable<String> asArguments() {
+      CommandLineArgumentProvider enabled = agent.getOrNull();
+      return enabled == null ? List.of() : enabled.asArguments();
+    }
+  }
+
+  private static void configureJacocoVersion(
+      Project project, JacocoPluginExtension jacoco, String jacocoVersion) {
+    String bundled = bundledJacocoVersion(JacocoPlugin.class);
+    if (jacocoVersion != null) {
+      jacoco.setToolVersion(jacocoVersion);
+    } else if (bundled == null) {
+      project.getLogger().info(
+          "cribro left the JaCoCo version at {}, since Gradle {} has no public"
+              + " JacocoPlugin.DEFAULT_JACOCO_VERSION to tell its default from a version"
+              + " the build chose; set cribro.jacocoVersion to choose one",
+          jacoco.getToolVersion(), GradleVersion.current().getVersion());
+    } else if (bundled.equals(jacoco.getToolVersion())
+        && compareVersions(jacoco.getToolVersion(), JACOCO_VERSION) < 0) {
+      jacoco.setToolVersion(JACOCO_VERSION);
+    }
+  }
+
   /**
    * Returns the JaCoCo version that the Gradle running this build bundles, or null where {@code
    * jacocoPlugin} has no public {@code DEFAULT_JACOCO_VERSION} field.
@@ -539,15 +685,6 @@ public abstract class CribroPlugin implements Plugin<Project> {
     } catch (NumberFormatException e) {
       return 0;
     }
-  }
-
-  /**
-   * Returns the directory holding {@code .git}, which git prints the paths of a diff against, or
-   * {@code start} where no directory above it holds one.
-   */
-  static File repositoryRoot(File start) {
-    File root = Git.findRepositoryRoot(start);
-    return root != null ? root : start.getAbsoluteFile();
   }
 
   private static Provider<Integer> intProperty(

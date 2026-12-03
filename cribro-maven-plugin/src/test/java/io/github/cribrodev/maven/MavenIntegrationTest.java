@@ -25,19 +25,27 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
- * Runs a real Maven on small projects in a git repository, with cribro loaded each way a build can
- * load it.
+ * Measures changed lines in Maven builds and skips diff reports for builds without a Git work tree.
  *
- * <p>Maven resolves cribro from the repository the build publishes to, and everything else from
- * Maven Central.
+ * <p>The fixtures start Maven with each supported way of loading Cribro. Maven resolves Cribro from
+ * the repository the build publishes to, and everything else from Maven Central.
  */
 class MavenIntegrationTest {
 
@@ -45,6 +53,14 @@ class MavenIntegrationTest {
 
   /** A stable Kotlin release whose Maven plugin runs on the JDKs CI runs the tests on. */
   private static final String KOTLIN_VERSION = "2.4.21";
+
+  private static final String JACOCO =
+      String.join(
+          "\n",
+          "<plugin><groupId>org.jacoco</groupId><artifactId>jacoco-maven-plugin</artifactId>",
+          "  <version>0.8.12</version>",
+          "  <executions><execution><goals><goal>prepare-agent</goal></goals></execution></executions>",
+          "</plugin>");
 
   @TempDir Path directory;
 
@@ -101,6 +117,237 @@ class MavenIntegrationTest {
             "      5: 1 of 2 branches covered: if (x < 0) {",
             "      12: not executed: return x + 1;"),
         "BUILD SUCCESS");
+  }
+
+  @Test
+  void aBuildOutsideAWorkTreeRunsItsTestsWithoutTheAgent() throws Exception {
+    Path project = directory.resolve("export");
+    write(project.resolve(".mvn/extensions.xml"), extensionsXml());
+    write(project.resolve("pom.xml"), pom("export", "", "<argLine>-Xmx256m</argLine>"));
+    write(project.resolve("src/main/java/org/apache/commons/lang3/ArrayUtils.java"), CHANGED_CLASS);
+    write(project.resolve("src/test/java/org/apache/commons/lang3/ArrayUtilsTest.java"), TEST_CLASS);
+
+    String test = maven(project, 0, "test");
+    assertArchiveCoverageSkipped(project, test, 1);
+  }
+
+  @Test
+  void anArchiveReactorKeepsItsOwnAgentAndReportsOneSkipAfterAllTests() throws Exception {
+    Path project = directory.resolve("reactor");
+    write(project.resolve(".mvn/extensions.xml"), extensionsXml());
+    write(
+        project.resolve("pom.xml"),
+        String.join(
+            "\n",
+            "<project xmlns=\"http://maven.apache.org/POM/4.0.0\">",
+            "  <modelVersion>4.0.0</modelVersion>",
+            "  <groupId>demo</groupId><artifactId>parent</artifactId><version>1.0</version>",
+            "  <packaging>pom</packaging>",
+            "  <modules><module>own-agent</module><module>without-agent</module></modules>",
+            "</project>",
+            ""));
+    for (String module : List.of("own-agent", "without-agent")) {
+      Path moduleDirectory = project.resolve(module);
+      String pom =
+          module.equals("own-agent")
+              ? pom(module, "", "<argLine>@{argLine} -Xmx256m</argLine>", JACOCO)
+              : pom(module, "", "");
+      write(moduleDirectory.resolve("pom.xml"), pom);
+      write(
+          moduleDirectory.resolve("src/main/java/org/apache/commons/lang3/ArrayUtils.java"),
+          CHANGED_CLASS);
+      write(
+          moduleDirectory.resolve("src/test/java/org/apache/commons/lang3/ArrayUtilsTest.java"),
+          TEST_CLASS);
+    }
+
+    String output = maven(project, 0, "test");
+
+    assertAll(
+        () -> assertArchiveCoverageSkipped(project, output, 2),
+        () ->
+            assertTrue(
+                Files.size(project.resolve("own-agent/target/jacoco.exec")) > 0,
+                () -> "project-owned JaCoCo execution data\n" + output),
+        () -> assertFalse(Files.exists(project.resolve("own-agent/target/cribro/jacoco.exec")), output),
+        () -> assertFalse(Files.exists(project.resolve("without-agent/target/cribro/jacoco.exec")), output));
+  }
+
+  @Test
+  void anInvalidExplicitMavenDiffBaseReportsAnError() throws Exception {
+    Path project = singleModule();
+    String invalidBase = "-Dcribro.diffBase=absent";
+    String diagnostic = "cribro.diffBase absent does not resolve to a commit";
+
+    String coverage = maven(project, 0, invalidBase, "test");
+    String pitest = maven(project, 1, invalidBase, "test-compile", "cribro:pitest-diff");
+
+    assertAll(
+        () -> assertBefore(coverage, "Diff coverage: " + diagnostic, "BUILD SUCCESS"),
+        () -> assertContains(pitest, diagnostic));
+  }
+
+  @Test
+  void aBuildWithBareMetadataSkipsDiffCoverageAndMutationTesting() throws Exception {
+    Path project = singleModule();
+    run(project, 0, "git", "config", "core.bare", "true");
+    Path savedReport = project.resolve("target/cribro/pitest-diff/survivors.txt");
+    write(savedReport, "previous mutants\n");
+
+    String output = maven(project, 0, "-Dcribro.diffBase=HEAD", "test", "cribro:pitest-diff");
+
+    assertAll(
+        () -> assertArchiveCoverageSkipped(project, output, 1),
+        () -> assertWorkTreeSkipNotice(project, output, "[INFO] Skipped: "),
+        () -> assertTrue(Files.notExists(savedReport), savedReport::toString));
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void aNestedBuildMatchesTheCheckoutRelativeSource(boolean linked) throws Exception {
+    Path checkout = directory.resolve("checkout");
+    Path project = checkout.resolve("parent/nested");
+    String sourcePath = "src/main/java/org/apache/commons/lang3/ArrayUtils.java";
+    write(project.resolve(".mvn/extensions.xml"), extensionsXml());
+    write(project.resolve("pom.xml"), pom("nested", "", ""));
+    write(project.resolve(sourcePath), CHANGED_CLASS);
+    write(project.resolve("src/test/java/org/apache/commons/lang3/ArrayUtilsTest.java"), TEST_CLASS);
+    commitAsBase(checkout);
+    if (linked) {
+      Path worktree = directory.resolve("linked");
+      run(checkout, 0, "git", "worktree", "add", "-b", "linked", worktree.toString());
+      project = worktree.resolve("parent/nested");
+    }
+    write(project.resolve(sourcePath), CHANGED_CLASS.replace("return x + 1;", "return x + 2;"));
+
+    String output = maven(project, 0, "-Dcribro.diffBase=HEAD", "test");
+
+    assertBefore(
+        output,
+        String.join(
+            "\n",
+            "  parent/nested/" + sourcePath,
+            "    0/1 changed lines executed",
+            "    uncovered changed code:",
+            "      12: not executed: return x + 2;"),
+        "BUILD SUCCESS");
+  }
+
+  @Test
+  void onlyARecordedSurefireExecutionProducesTheArchiveNotice() throws Exception {
+    Path project = directory.resolve("export");
+    write(project.resolve(".mvn/extensions.xml"), extensionsXml());
+    write(project.resolve("pom.xml"), pom("export", "", ""));
+    write(project.resolve("src/test/java/org/apache/commons/lang3/ArrayUtilsTest.java"), TEST_CLASS);
+    write(project.resolve("src/main/java/org/apache/commons/lang3/ArrayUtils.java"), CHANGED_CLASS);
+
+    String skipped = maven(project, 0, "-DskipTests", "test");
+    String optedOut = maven(project, 0, "-DskipTests", "-Dcribro.diffCoverageEnabled=false", "test");
+    String validate = maven(project, 0, "validate");
+
+    assertAll(
+        () -> assertBefore(skipped, "Tests are skipped.",
+            assertWorkTreeSkipNotice(project, skipped, "Diff coverage: skipped, since ")),
+        () -> assertFalse(optedOut.contains("Diff coverage: skipped"), optedOut),
+        () -> assertFalse(validate.contains("Diff coverage: skipped"), validate));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"archive", "skipped tests", "0", "00", "0C"})
+  @DisabledOnOs(OS.WINDOWS)
+  void aBuildThatNeedsNoDiffDoesNotStartGit(String buildMode) throws Exception {
+    Path project = singleModule();
+    if (buildMode.equals("archive")) {
+      Files.move(project.resolve(".git"), directory.resolve("removed.git"));
+    }
+    Path trace = directory.resolve("git-trace");
+    Map<String, String> environment = blockedGitWithLaunchTrace(project, trace);
+
+    String output;
+    if (buildMode.equals("skipped tests")) {
+      output = maven(project, 0, environment, "-DskipTests", "test");
+      assertBefore(output, "Tests are skipped.", "BUILD SUCCESS");
+    } else if (buildMode.equals("archive")) {
+      output = maven(project, 0, environment, "test");
+      assertArchiveCoverageSkipped(project, output, 1);
+    } else {
+      output = maven(project, 0, environment, "-DforkCount=" + buildMode, "test");
+      assertBefore(output, "Tests run: 1", "BUILD SUCCESS");
+      assertTrue(Files.notExists(project.resolve("target/cribro/jacoco.exec")), output);
+    }
+    assertTrue(Files.notExists(trace), () -> "Git invocation trace " + trace);
+  }
+
+  @ParameterizedTest
+  @CsvSource({"never,1", "always,0", "always,00"})
+  @DisabledOnOs(OS.WINDOWS)
+  void aLegacySurefireForkModeControlsWhetherTestsProduceCoverage(String forkMode, String forkCount)
+      throws Exception {
+    Path project = singleModule();
+    boolean forked = forkMode.equals("always");
+    String legacyPom =
+        pom("legacy", "", "<forkMode>" + forkMode + "</forkMode><forkCount>" + forkCount + "</forkCount>")
+            .replace("<version>3.5.2</version>", "<version>2.22.2</version>");
+    write(project.resolve("pom.xml"), legacyPom);
+    Path trace = directory.resolve("git-trace");
+    Map<String, String> environment = forked
+        ? Map.of("GIT_TRACE", trace.toString())
+        : blockedGitWithLaunchTrace(project, trace);
+
+    String output = maven(project, 0, environment, "-Dcribro.diffBase=HEAD", "test");
+
+    assertAll(
+        () -> assertBefore(output, "Tests run: 1", "BUILD SUCCESS"),
+        () -> assertEquals(forked, Files.exists(project.resolve("target/cribro/jacoco.exec")), output),
+        () -> assertEquals(forked, Files.exists(trace), trace::toString));
+  }
+
+  private Map<String, String> blockedGitWithLaunchTrace(Path project, Path trace)
+      throws IOException, InterruptedException {
+    Path fifo = directory.resolve("git-config-fifo");
+    run(project, 0, "mkfifo", fifo.toString());
+    Path git = Files.createDirectory(directory.resolve("bin")).resolve("git");
+    write(git, """
+        #!/bin/sh
+        printf 'git started\\n' >> "$CRIBRO_GIT_TRACE"
+        PATH="$CRIBRO_ORIGINAL_PATH" exec git "$@"
+        """);
+    Files.setPosixFilePermissions(git, PosixFilePermissions.fromString("rwx------"));
+    String originalPath = System.getenv("PATH");
+    return Map.of(
+        "GIT_CONFIG_GLOBAL", fifo.toString(),
+        "CRIBRO_GIT_TRACE", trace.toString(),
+        "CRIBRO_ORIGINAL_PATH", originalPath,
+        "PATH", git.getParent() + File.pathSeparator + originalPath);
+
+  }
+
+  private static void assertArchiveCoverageSkipped(Path project, String output, int testRuns)
+      throws IOException {
+    String notice = assertWorkTreeSkipNotice(project, output, "Diff coverage: skipped, since ");
+    String summary = "[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0";
+    List<String> lines = output.lines().collect(Collectors.toList());
+    assertAll(
+        () -> assertEquals(testRuns, lines.stream().filter(summary::equals).count(), () -> output),
+        () -> assertTrue(lines.lastIndexOf(summary) < lines.indexOf(notice), () -> output),
+        () ->
+            assertFalse(
+                Files.exists(project.resolve("target/cribro/jacoco.exec")),
+                "target/cribro/jacoco.exec exists"));
+  }
+
+  private static String assertWorkTreeSkipNotice(Path project, String output, String prefix)
+      throws IOException {
+    String suffix = " is not in a git work tree.";
+    List<String> notices =
+        output.lines().filter(line -> line.startsWith(prefix)).collect(Collectors.toList());
+    assertEquals(1, notices.size(), () -> "expected one " + prefix + " notice in:\n" + output);
+    String notice = notices.get(0);
+    assertTrue(notice.endsWith(suffix), () -> notice);
+    Path reported = Path.of(notice.substring(prefix.length(), notice.length() - suffix.length()));
+    assertTrue(Files.isSameFile(project, reported), () -> reported + " should identify " + project);
+    assertBefore(output, notice, "BUILD SUCCESS");
+    return notice;
   }
 
   /**
@@ -465,13 +712,6 @@ class MavenIntegrationTest {
             "</project>",
             ""));
     write(root.resolve("lib/pom.xml"), pom("lib", "", ""));
-    String jacoco =
-        String.join(
-            "\n",
-            "<plugin><groupId>org.jacoco</groupId><artifactId>jacoco-maven-plugin</artifactId>",
-            "  <version>0.8.12</version>",
-            "  <executions><execution><goals><goal>prepare-agent</goal></goals></execution></executions>",
-            "</plugin>");
     write(
         root.resolve("lib-tests/pom.xml"),
         pom(
@@ -479,7 +719,7 @@ class MavenIntegrationTest {
                 "<dependency><groupId>demo</groupId><artifactId>lib</artifactId><version>1.0</version></dependency>",
                 "<argLine>@{argLine} -Xmx256m</argLine>"
                     + "<systemPropertyVariables><next.of.one>3</next.of.one></systemPropertyVariables>",
-                jacoco)
+                JACOCO)
             .replace("<properties>", "<properties><cribro.diffBase>absent</cribro.diffBase>"));
     for (String module : extra) {
       write(root.resolve(module + "/pom.xml"), pom(module, "", ""));
@@ -549,6 +789,12 @@ class MavenIntegrationTest {
   /** Runs Maven in the project and returns its output, after checking its exit code. */
   private String maven(Path project, int exitCode, String... arguments)
       throws IOException, InterruptedException {
+    return maven(project, exitCode, Map.of(), arguments);
+  }
+
+  private String maven(
+      Path project, int exitCode, Map<String, String> gitEnvironment, String... arguments)
+      throws IOException, InterruptedException {
     Path settings = directory.resolve("settings.xml");
     if (!Files.exists(settings)) {
       String url = new File(System.getProperty("cribro.it.repository")).toURI().toString();
@@ -579,10 +825,16 @@ class MavenIntegrationTest {
             settings.toString(),
             "-Dmaven.repo.local=" + System.getProperty("cribro.it.localRepository")));
     command.addAll(Arrays.asList(arguments));
-    return run(project, exitCode, command.toArray(new String[0]));
+    return run(project, exitCode, gitEnvironment, command.toArray(new String[0]));
   }
 
   private String run(Path workingDirectory, int exitCode, String... command)
+      throws IOException, InterruptedException {
+    return run(workingDirectory, exitCode, Map.of(), command);
+  }
+
+  private String run(
+      Path workingDirectory, int exitCode, Map<String, String> gitEnvironment, String... command)
       throws IOException, InterruptedException {
     Path log = Files.createTempFile(directory, "out", ".log");
     ProcessBuilder builder =
@@ -593,9 +845,17 @@ class MavenIntegrationTest {
     builder.environment().put("JAVA_HOME", System.getProperty("java.home"));
     builder.environment().remove("MAVEN_OPTS");
     builder.environment().remove("MAVEN_ARGS");
+    builder.environment().keySet().removeIf(name -> name.regionMatches(true, 0, "GIT_", 0, 4));
+    builder.environment().putAll(gitEnvironment);
     Process process = builder.start();
     process.getOutputStream().close();
-    int actual = process.waitFor();
+    if (!process.waitFor(90, TimeUnit.SECONDS)) {
+      process.descendants().forEach(ProcessHandle::destroyForcibly);
+      process.destroyForcibly();
+      throw new AssertionError("Timed out: " + String.join(" ", command) + "\n"
+          + Files.readString(log, StandardCharsets.UTF_8));
+    }
+    int actual = process.exitValue();
     String output = Files.readString(log, StandardCharsets.UTF_8).replace("\r\n", "\n");
     assertEquals(exitCode, actual, () -> String.join(" ", command) + "\n" + output);
     return output;

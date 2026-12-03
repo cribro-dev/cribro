@@ -61,11 +61,22 @@ public abstract class CribroSettingsPlugin implements Plugin<Settings> {
     ExtraPropertiesExtension extra = settings.getExtensions().getExtraProperties();
     String initScript =
         extra.has(INIT_SCRIPT_PROPERTY) ? String.valueOf(extra.get(INIT_SCRIPT_PROPERTY)) : null;
+    Provider<Git.WorkTree> workTree =
+        settings.getProviders().of(
+            GitWorkTree.class,
+            spec -> spec.getParameters().getBuildRoot().set(
+                settings.getProviders().provider(() -> settings.getRootProject().getProjectDir())));
+    Provider<Boolean> checkoutMetadata =
+        settings.getProviders().of(
+            GitWorkTree.Metadata.class,
+            spec -> spec.getParameters().getBuildRoot().set(
+                settings.getProviders().provider(() -> settings.getRootProject().getProjectDir())));
     // Gradle.beforeProject runs for each project as Gradle configures it. allprojects would also
     // configure the projects that configure-on-demand skips, and Isolated Projects forbids it.
     settings
         .getGradle()
-        .beforeProject(project -> project.getPluginManager().apply(CribroPlugin.class));
+        .beforeProject(project -> project.getPlugins().apply(CribroPlugin.class)
+            .workTree(workTree, checkoutMetadata));
     settings
         .getGradle()
         .afterProject(project -> project.getPlugins().getPlugin(CribroPlugin.class).projectEvaluated());

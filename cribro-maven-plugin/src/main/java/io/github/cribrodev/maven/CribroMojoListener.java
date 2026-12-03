@@ -40,14 +40,12 @@ import org.eclipse.aether.resolution.ArtifactResolutionException;
 import org.jacoco.agent.AgentJar;
 
 /**
- * Attaches the JaCoCo agent to the test JVM of surefire's {@code default-test} execution, and
- * records the run for the report.
+ * Records Surefire's {@code default-test} execution when automatic diff coverage is enabled.
  *
- * <p>The agent goes into the {@code argLine} of the configured mojo, just before it runs, so it
- * reaches the tests whatever the project wrote there: an {@code argLine} that replaces the one
- * JaCoCo's own plugin sets, or none. Where the {@code argLine} already attaches a JaCoCo agent, as
- * a project using {@code jacoco-maven-plugin} does, cribro reads that agent's file rather than
- * attaching a second.
+ * <p>In a Git work tree, cribro sets the {@code argLine} that Surefire uses for forked test
+ * JVMs. If the {@code argLine} already supplies a JaCoCo agent, cribro reads its file. Outside
+ * a work tree, cribro leaves the {@code argLine} as configured and records the execution for
+ * the skip notice.
  */
 @Named("cribro")
 @Singleton
@@ -80,9 +78,13 @@ public class CribroMojoListener implements MojoExecutionListener {
       return;
     }
     long start = System.currentTimeMillis();
+    CribroState state = CribroState.of(session);
+    Object mojo = event.getMojo();
     TestRun run;
     try {
-      run = attach(session, project, event.getMojo(), start);
+      run = skipsTests(mojo) || state.isOutsideWorkTree()
+          ? TestRun.unmeasured(project, start, null)
+          : attach(session, project, mojo, start);
     } catch (RuntimeException | IOException | ReflectiveOperationException e) {
       run =
           TestRun.unmeasured(
@@ -97,7 +99,13 @@ public class CribroMojoListener implements MojoExecutionListener {
                   + ": "
                   + e);
     }
-    CribroState.of(session).started(run);
+    state.started(run);
+  }
+
+  private static boolean skipsTests(Object mojo) throws ReflectiveOperationException {
+    return Boolean.TRUE.equals(callOrNull(mojo, "isSkip"))
+        || Boolean.TRUE.equals(callOrNull(mojo, "isSkipTests"))
+        || Boolean.TRUE.equals(callOrNull(mojo, "isSkipExec"));
   }
 
   private TestRun attach(MavenSession session, MavenProject project, Object mojo, long start)
@@ -105,15 +113,6 @@ public class CribroMojoListener implements MojoExecutionListener {
     Properties user = session.getUserProperties();
     String testFilter = TestRun.passedByUser(user, "test", (String) callOrNull(mojo, "getTest"));
     String groups = TestRun.passedByUser(user, "groups", (String) callOrNull(mojo, "getGroups"));
-    Object forkCount = callOrNull(mojo, "getForkCount");
-    if (forkCount != null && "0".equals(forkCount.toString().trim())) {
-      return TestRun.unmeasured(
-          project,
-          start,
-          project.getArtifactId()
-              + " runs its tests in Maven's own JVM (forkCount=0), where no JaCoCo agent attaches,"
-              + " so its tests record no coverage.");
-    }
     String argLine = ArgLine.expandLate((String) call(mojo, "getArgLine"), project.getProperties());
     File workingDirectory = (File) callOrNull(mojo, "getWorkingDirectory");
     if (workingDirectory == null) {

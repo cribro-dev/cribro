@@ -54,6 +54,14 @@ public final class DiffCoverage {
   }
 
   /**
+   * Returns the text printed in place of a report where the build lies in no git work tree, as in
+   * a source release, so that no line can count as changed.
+   */
+  public static String notInWorkTree(File directory) {
+    return "Diff coverage: skipped, since " + directory + " is not in a git work tree.";
+  }
+
+  /**
    * Returns whether any of the changed files lies under one of the source roots, so that a caller
    * with many modules prepares a report only for those the change reached.
    *

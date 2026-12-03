@@ -78,7 +78,12 @@ final class CoverageReport {
     this.state = state;
   }
 
-  /** Returns the text to print, which is empty where no test ran under cribro. */
+  /**
+   * Returns the coverage report or skip notice for the recorded Surefire executions.
+   *
+   * <p>With no recorded execution, returns an empty string. Outside a Git work tree, a recorded
+   * execution yields the skip notice even if Surefire ran no tests.
+   */
   String describe() throws IOException {
     List<MavenProject> projects = session.getProjects();
     List<TestRun> runs = state.runs(projects);
@@ -97,6 +102,9 @@ final class CoverageReport {
         notes.add(run.note);
       }
     }
+    if (state.isOutsideWorkTree()) {
+      return skippedOutsideWorkTree();
+    }
     ExecutionDataStore data = new ExecutionDataStore();
     List<SessionInfo> sessions = new ArrayList<>();
     Set<TestRun> measuredRuns = read(runs, data, sessions);
@@ -112,12 +120,11 @@ final class CoverageReport {
       // Surefire ran with no test, or skipped them, as -DskipTests does: there is nothing to say.
       return String.join("\n", notes);
     }
-    addFailures(runs, projects);
     Git git = state.git();
     if (git == null) {
-      notes.add("Diff coverage: " + session.getExecutionRootDirectory() + " is not in a git work tree.");
-      return String.join("\n", notes);
+      return skippedOutsideWorkTree();
     }
+    addFailures(runs, projects);
     // The top-level POM is where a build sets the base for every module; pitest-diff reads it there too.
     String base =
         CribroProperties.get(session, session.getTopLevelProject(), ChangedLines.BASE_PROPERTY);
@@ -173,6 +180,11 @@ final class CoverageReport {
     List<String> all = new ArrayList<>(notes);
     all.addAll(blocks);
     return String.join("\n\n", all);
+  }
+
+  private String skippedOutsideWorkTree() {
+    notes.add(DiffCoverage.notInWorkTree(new File(session.getExecutionRootDirectory())));
+    return String.join("\n", notes);
   }
 
   /**

@@ -5,12 +5,13 @@ description: Measure how well the tests of a Gradle or Maven Java or Kotlin proj
 
 # Diff coverage and diff mutation testing
 
-cribro adds diff coverage to `test` and diff mutation testing to every Java or Kotlin project of a Gradle or Maven build. A build
-with a `pom.xml` follows the [Maven](#maven) section; the rest of this section is for Gradle builds. A changed file is
+In a Git work tree, cribro measures diff coverage with `test` and runs diff mutation testing on Java or Kotlin projects.
+A build with a `pom.xml` follows the [Maven](#maven) section. A changed file is
 matched to its coverage counters and its mutants by the package it declares and its file name, not by its directory, so
 a Kotlin file whose directory does not follow its package is measured all the same.
 
-In a Gradle build, cribro adds a `pitestDiff` task. A build can apply it itself: its `settings.gradle` or
+In a Gradle build, cribro adds a `pitestDiff` task. Pass `-Pcribro.pitestTargetTests=<test classes>` to that task.
+A build can apply cribro itself: its `settings.gradle` or
 `settings.gradle.kts` names `io.github.cribro-dev.cribro`. Otherwise the init script at
 `~/.gradle/cribro/cribro.init.gradle` applies it without changing the build.
 
@@ -30,12 +31,14 @@ The init-script form also works in a build that applies cribro itself. The guide
 tasks, gives every later command in the form this build needs, and says how to act on each report. It comes from the
 plugin that will run, so it matches its version.
 
-The usual sequence:
+## Reporting sequence
 
-1. After changing `src/main` and its tests, run the `test` command the guide prints. It ends with the changed lines no
-   test executed; write a test for each, or justify leaving it untested.
-2. Once the changed lines are covered, run the `pitestDiff` command the guide prints, with
-   `-Pcribro.pitestTargetTests=<test classes>`. Each surviving mutant is a changed line whose behavior no test asserts.
+1. After changing `src/main` and its tests, run the `test` command the guide prints. Use the report to find changed
+   lines no test executed, then write a test for each or justify leaving it untested. If the build prints
+   `Diff coverage: skipped, since <dir> is not in a git work tree.`, report that diff coverage was skipped and end
+   the sequence.
+2. Once the changed lines are covered, run the mutation testing command the guide prints for the relevant test
+   classes. Each surviving mutant is a changed line whose behavior no test asserts.
 
 Where a Gradle build does not apply cribro and `~/.gradle/cribro/cribro.init.gradle` does not exist, cribro is not
 installed: tell the user, and point them at <https://github.com/cribro-dev/cribro#install>.
@@ -56,7 +59,7 @@ Otherwise:
 mvn -Dmaven.ext.class.path="$HOME"/.m2/cribro/cribro-maven.jar -q cribro:guide
 ```
 
-Then follow the same sequence with the commands the guide prints: `test` ends with the diff coverage report, and
-`cribro:pitest-diff` with `-Dcribro.pitestTargetTests=<test classes>` reports surviving mutants. Where neither the build
+Follow the [reporting sequence](#reporting-sequence) with the Maven commands from the guide. Pass
+`-Dcribro.pitestTargetTests=<test classes>` to `cribro:pitest-diff`. Where neither the build
 nor `~/.m2/cribro/cribro-maven.jar` provides cribro, it is not installed: tell the user, and point them at
 <https://github.com/cribro-dev/cribro#maven>.

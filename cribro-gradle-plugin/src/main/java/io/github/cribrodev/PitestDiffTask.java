@@ -33,6 +33,7 @@ import org.gradle.api.file.ConfigurableFileCollection;
 import org.gradle.api.file.DirectoryProperty;
 import org.gradle.api.file.FileSystemOperations;
 import org.gradle.api.file.RegularFileProperty;
+import org.gradle.api.provider.ListProperty;
 import org.gradle.api.provider.MapProperty;
 import org.gradle.api.provider.Property;
 import org.gradle.api.tasks.Classpath;
@@ -64,6 +65,10 @@ public abstract class PitestDiffTask extends DefaultTask {
   /** PIT and the jar of this plugin, which PIT's process starts with. */
   @Classpath
   public abstract ConfigurableFileCollection getPitestClasspath();
+
+  /** Describes unresolved PIT dependencies if this invocation needs to start PIT. */
+  @Internal
+  public abstract ListProperty<String> getPitestDependencyFailures();
 
   /** The JVM PIT runs in, which is the one the module's tests run in. */
   @Nested
@@ -170,6 +175,19 @@ public abstract class PitestDiffTask extends DefaultTask {
         .isEmpty();
   }
 
+  /** Clears this invocation's results if there is no work tree or no target class. */
+  boolean hasTargetsOrClearsReports(boolean inWorkTree) throws IOException {
+    if (inWorkTree && hasTargetClasses()) {
+      return true;
+    }
+    clearReports();
+    return false;
+  }
+
+  private void clearReports() {
+    getFileSystemOperations().delete(spec -> spec.delete(getReportDir()));
+  }
+
   /**
    * Returns the entries of the test runtime classpath that hold the main classes: their
    * directories and the artifacts of the project's main variant, whichever the classpath holds. PIT
@@ -202,7 +220,12 @@ public abstract class PitestDiffTask extends DefaultTask {
     File reportDir = getReportDir().get().getAsFile();
     // PIT writes no report when no mutant is left on the changed lines, so the directory is emptied
     // first: a report found after the run is this run's.
-    getFileSystemOperations().delete(spec -> spec.delete(reportDir));
+    clearReports();
+    List<String> failures = getPitestDependencyFailures().getOrElse(List.of());
+    if (!failures.isEmpty()) {
+      throw new GradleException("Cannot resolve PIT for " + getPath() + ":\n"
+          + String.join("\n", failures));
+    }
     Files.createDirectories(reportDir.toPath());
     File log = new File(reportDir, PitestRun.LOG);
     List<File> mutableCodePaths = mutableCodePaths();

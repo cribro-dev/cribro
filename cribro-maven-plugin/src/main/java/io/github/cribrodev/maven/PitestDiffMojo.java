@@ -209,6 +209,7 @@ public class PitestDiffMojo extends AbstractMojo {
                   + " only for the modules -pl names; add it to -pl to run PIT on its tests.");
       return;
     }
+    deleteRecursively(reportDir.toPath());
     File testClasses = new File(project.getBuild().getTestOutputDirectory());
     if (!hasClasses(testClasses)) {
       getLog().info("Skipped: " + project.getArtifactId() + " has no compiled tests.");
@@ -268,7 +269,6 @@ public class PitestDiffMojo extends AbstractMojo {
                   + ".");
       return;
     }
-    deleteRecursively(reportDir.toPath());
     Files.createDirectories(reportDir.toPath());
     File changedLines = new File(reportDir, "changed-lines.txt");
     ChangedLinesFile.write(

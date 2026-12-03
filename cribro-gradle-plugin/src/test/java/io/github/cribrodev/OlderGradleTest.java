@@ -21,6 +21,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.Map;
 import org.gradle.testkit.runner.BuildResult;
 import org.gradle.testkit.runner.GradleRunner;
 import org.junit.jupiter.api.Test;
@@ -80,8 +82,12 @@ class OlderGradleTest {
         "plugins { id '" + CribroSettingsPlugin.ID + "' }\nrootProject.name = 'demo'\n",
         UTF_8);
     Files.writeString(build.resolve("build.gradle"), buildScript, UTF_8);
+    Map<String, String> environment = new HashMap<>(System.getenv());
+    environment.keySet().removeIf(name -> name.regionMatches(true, 0, "GIT_", 0, 4));
+    new Git(build.toFile(), environment).output("init", "--quiet");
     BuildResult result =
         GradleRunner.create()
+            .withEnvironment(environment)
             .withGradleVersion(GRADLE_VERSION)
             .withProjectDir(build.toFile())
             .withPluginClasspath()

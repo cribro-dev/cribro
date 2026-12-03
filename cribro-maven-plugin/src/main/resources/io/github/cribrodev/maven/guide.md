@@ -10,7 +10,8 @@ changed code among them.
 {{mvn}} -pl <module> -am test
 ```
 
-Once the build has run the tests, it prints a block like this before its summary:
+With automatic diff coverage enabled in a Git work tree, the build prints a report like this before its summary when
+a base resolves.
 
 ```text
 Diff coverage against origin/main (95aa87fb8), from the tests of guava-tests -Dtest=ImmutableListTest
@@ -25,6 +26,13 @@ Diff coverage against origin/main (95aa87fb8), from the tests of guava-tests -Dt
 
 Total: 6/7 changed lines executed, 3/4 branches covered.
 Uncovered changed code: 2 lines (1 not executed, 1 with an untaken branch)
+```
+
+Outside a Git work tree, such as in an exported source release, an enabled build prints this notice once after
+recording Surefire's `default-test` execution and before the build summary.
+
+```text
+Diff coverage: skipped, since /tmp/cribro-export is not in a git work tree.
 ```
 
 Each uncovered line is a test you have not written yet, or a line you can justify leaving untested. To run some of the
@@ -136,6 +144,10 @@ The changed lines are the diff between the working tree and the merge base of `H
 `origin/HEAD`, `origin/main`, or `origin/master`. An upstream that is this branch pushed to a fork is skipped. For a
 stacked change, pass the parent branch: `-Dcribro.diffBase=<parent>`.
 
+Cribro discovers the work tree from the build directory in ordinary clones and linked worktrees, including nested
+builds. A source archive outside a work tree skips diff coverage and mutation testing, with or without Git installed,
+and Surefire uses the POM's `argLine`.
+
 ## Properties
 
 Pass a property with `-D`, or set it in `.mvn/maven.config` or in the `<properties>` of the POM, the top-level one for
@@ -144,7 +156,7 @@ Pass a property with `-D`, or set it in `.mvn/maven.config` or in the `<properti
 | Property | Default | Effect |
 | --- | --- | --- |
 | `-Dcribro.diffBase=<ref>` | upstream, then `origin/HEAD`, `origin/main`, `origin/master` | The base of both reports |
-| `-Dcribro.diffCoverageEnabled=false` | on | Runs the tests without JaCoCo and skips the report |
+| `-Dcribro.diffCoverageEnabled=false` | on | Skips automatic diff coverage and leaves Surefire's `argLine` as configured in the POM |
 | `-Dcribro.diffCoverageShowAll` | off | Prints the whole coverage report to the console |
 | `-Dcribro.diffCoverageMaxFiles=<n>`, `-Dcribro.diffCoverageMaxLinesPerFile=<n>`, `-Dcribro.diffCoverageMaxLines=<n>` | `10`, `10`, `50` | How much of the coverage report the console shows |
 | `-Dcribro.pitestTargetTests=<globs>` | surefire's includes | Tests allowed to kill a mutant |
@@ -156,7 +168,7 @@ Pass a property with `-D`, or set it in `.mvn/maven.config` or in the `<properti
 | `-Dcribro.pitestVersion=<v>` | `{{pitestVersion}}` | PIT version |
 | `-Dcribro.pitestJunit5PluginVersion=<v>` | `{{pitestJunit5PluginVersion}}` | Version of PIT's JUnit Platform plugin, added where the tests run on the JUnit Platform |
 | `-Dcribro.pitestPlugins=<coordinates>` | none | Further PIT plugins on PIT's classpath, comma-separated, such as `com.arcmutate:pitest-kotlin-plugin:1.5.2` |
-| `-Dcribro.jacocoVersion=<v>` | `{{jacocoVersion}}` | JaCoCo agent version for the test JVM, where the build attaches none of its own |
+| `-Dcribro.jacocoVersion=<v>` | `{{jacocoVersion}}` | Version of the JaCoCo agent Cribro adds in a Git work tree. The POM configures any agent it supplies. |
 
 The tests PIT runs need JDK 11 or later.
 
@@ -171,7 +183,7 @@ it, and it needs an Arcmutate licence file, `arcmutate-licence.txt`, at the repo
 - Where the build attaches a JaCoCo agent of its own, as `jacoco-maven-plugin` does through `argLine`, the report
   reads that agent's file.
 - Only surefire's `default-test` execution is measured; failsafe and other surefire executions are not.
-- A module whose tests run in Maven's own JVM (`forkCount=0`) records no coverage, and the report says so.
+- The report includes coverage from forked Surefire JVMs. Tests running in Maven's own JVM contribute no coverage.
 - PIT cannot pass a JVM argument that contains whitespace, a quote, or a `#`, nor one that leaves a `{` open,
   nor one with a comma when it has a brace, or when another argument PIT passes has one.
   The goal leaves such arguments out and names them in its output; a test that depends on one may fail under PIT and

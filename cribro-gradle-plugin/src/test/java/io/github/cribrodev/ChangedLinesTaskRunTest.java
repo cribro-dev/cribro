@@ -45,6 +45,11 @@ class ChangedLinesTaskRunTest {
   @TempDir Path directory;
 
   private Path write(String baseRef) throws IOException {
+    return write(baseRef, null);
+  }
+
+  /** Runs the task, with the in-work-tree parameter of the service left unset where it is null. */
+  private Path write(String baseRef, Boolean inWorkTree) throws IOException {
     Project project = ProjectBuilder.builder().withProjectDir(directory.toFile()).build();
     ChangedLinesTask task =
         project.getTasks().register("changedLines", ChangedLinesTask.class).get();
@@ -56,8 +61,10 @@ class ChangedLinesTaskRunTest {
                 .registerIfAbsent(
                     "git",
                     GitService.class,
-                    service ->
-                        service.getParameters().getRepositoryRoot().set(directory.toFile())));
+                    service -> {
+                      service.getParameters().getRepositoryRoot().set(directory.toFile());
+                      service.getParameters().getInWorkTree().set(inWorkTree);
+                    }));
     task.getSourceRoots().set(List.of("src/main/java"));
     task.getBaseRef().set(baseRef);
     Path output = directory.resolve("build/diff/changed-lines.txt");
@@ -108,6 +115,20 @@ class ChangedLinesTaskRunTest {
 
     assertAll(
         () -> assertEquals("no base ref resolved", ChangedLinesFile.readHeader(file)),
+        () -> assertEquals(Map.of(), ChangedLinesFile.read(file)));
+  }
+
+  /** pitestDiff skips a module whose file lists no line, so this run mutates nothing. */
+  @Test
+  void aBuildOutsideAWorkTreeLeavesAFileWithNoLines() throws Exception {
+    Path source = directory.resolve("src/main/java/A.java");
+    Files.createDirectories(source.getParent());
+    Files.writeString(source, "class A {}\n");
+
+    Path file = write(null, false);
+
+    assertAll(
+        () -> assertEquals("not in a git work tree", ChangedLinesFile.readHeader(file)),
         () -> assertEquals(Map.of(), ChangedLinesFile.read(file)));
   }
 
