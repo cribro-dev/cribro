@@ -131,7 +131,7 @@ stacked change, pass the parent branch: `-Pcribro.diffBase=<parent>`.
 | Property | Default | Effect |
 | --- | --- | --- |
 | `-Pcribro.diffBase=<ref>` | upstream, then `origin/HEAD`, `origin/main`, `origin/master` | The base of both reports |
-| `-Pcribro.diffCoverageEnabled=false` | on | Runs `test` without JaCoCo and skips the report |
+| `-Pcribro.diffCoverageEnabled=false` | on; off where no `.git` lies at or above the root project | Runs `test` without JaCoCo and skips the report |
 | `-Pcribro.diffCoverageShowAll` | off | Prints the whole coverage report to the console |
 | `-Pcribro.diffCoverageMaxFiles=<n>`, `-Pcribro.diffCoverageMaxLinesPerFile=<n>`, `-Pcribro.diffCoverageMaxLines=<n>` | `10`, `10`, `50` | How much of the coverage report the console shows |
 | `-Pcribro.pitestTargetTests=<globs>` | every test (`~.*`) | Tests allowed to kill a mutant |

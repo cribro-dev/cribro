@@ -156,12 +156,15 @@ public abstract class CribroPlugin implements Plugin<Project> {
   private static Runnable configure(Project project) {
     ProviderFactory providers = project.getProviders();
     // -Pcribro.diffCoverageEnabled=false keeps the tasks and drops the instrumentation of `test`, which
-    // costs about 20% of its wall time, for a run that is not about coverage.
+    // costs about 20% of its wall time, for a run that is not about coverage. A build with no .git at
+    // or above its root directory, such as one from a source archive, has no diff to measure.
+    boolean inWorkingTree = Git.findRepositoryRoot(project.getRootDir()) != null;
     boolean diffCoverageEnabled =
-        providers
-            .gradleProperty("cribro.diffCoverageEnabled")
-            .map(it -> it.isEmpty() || Boolean.parseBoolean(it))
-            .getOrElse(true);
+        inWorkingTree
+            && providers
+                .gradleProperty("cribro.diffCoverageEnabled")
+                .map(it -> it.isEmpty() || Boolean.parseBoolean(it))
+                .getOrElse(true);
     Provider<String> diffBase = providers.gradleProperty("cribro.diffBase");
 
     String jacocoVersion = providers.gradleProperty("cribro.jacocoVersion").getOrNull();
@@ -279,6 +282,9 @@ public abstract class CribroPlugin implements Plugin<Project> {
                 .matching(t -> !t.getName().equals(JavaPlugin.TEST_TASK_NAME))
                 .configureEach(
                     t -> t.getExtensions().getByType(JacocoTaskExtension.class).setEnabled(false));
+          } else if (!inWorkingTree) {
+            // The build's own coverage report still reads the execution data of `test`.
+            return;
           }
           TaskProvider<JacocoReport> jacocoTestReport =
               project.getTasks().named("jacocoTestReport", JacocoReport.class);

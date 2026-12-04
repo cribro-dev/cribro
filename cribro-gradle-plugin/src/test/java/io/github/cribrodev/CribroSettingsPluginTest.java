@@ -396,6 +396,7 @@ class CribroSettingsPluginTest {
    */
   @Test
   void aProjectConfiguredFromATaskActionOfAnotherGetsTheOverrides() throws IOException {
+    Files.createDirectory(build.resolve(".git"));
     Files.writeString(
         build.resolve("settings.gradle"),
         """
@@ -444,6 +445,7 @@ class CribroSettingsPluginTest {
 
   @Test
   void aProjectThatDisablesJacocoOnTestGetsTheOverrides() throws IOException {
+    Files.createDirectory(build.resolve(".git"));
     writeBuild("  id 'io.github.cribro-dev.cribro'\n");
     Files.writeString(
         build.resolve("app/build.gradle"),
@@ -469,6 +471,7 @@ class CribroSettingsPluginTest {
 
   @Test
   void aJavaPluginAppliedAfterTheScriptRanGetsTheOverrides() throws IOException {
+    Files.createDirectory(build.resolve(".git"));
     writeBuild("  id 'io.github.cribro-dev.cribro'\n");
     Files.writeString(
         build.resolve("app/build.gradle"),
@@ -485,6 +488,46 @@ class CribroSettingsPluginTest {
             "jacoco on test: true",
             "test finalized by: [:app:jacocoTestReport]",
             "jacocoTestReport finalized by: [:app:diffCoverage]"),
+        result.getOutput().lines().toList());
+  }
+
+  @Test
+  void aBuildWithNoGitDirectoryRunsTestWithoutJacocoOrTheReports() throws IOException {
+    writeBuild("  id 'io.github.cribro-dev.cribro'\n");
+    Files.writeString(
+        build.resolve("app/build.gradle"), "plugins { id 'java' }\n" + PRINT_COVERAGE_WIRING, UTF_8);
+
+    BuildResult result = run(null, ":app:printCoverageWiring");
+
+    assertEquals(
+        List.of(
+            "jacoco on test: false",
+            "test finalized by: []",
+            "jacocoTestReport finalized by: []"),
+        result.getOutput().lines().toList());
+  }
+
+  @Test
+  void aBuildWithNoGitDirectoryKeepsItsOwnJacocoAndGetsNoReports() throws IOException {
+    writeBuild("  id 'io.github.cribro-dev.cribro'\n");
+    Files.writeString(
+        build.resolve("app/build.gradle"),
+        """
+        plugins {
+          id 'java'
+          id 'jacoco'
+        }
+        """
+            + PRINT_COVERAGE_WIRING,
+        UTF_8);
+
+    BuildResult result = run(null, ":app:printCoverageWiring");
+
+    assertEquals(
+        List.of(
+            "jacoco on test: true",
+            "test finalized by: []",
+            "jacocoTestReport finalized by: []"),
         result.getOutput().lines().toList());
   }
 
