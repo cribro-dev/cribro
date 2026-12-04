@@ -123,12 +123,16 @@ public abstract class DiffCoverageTask extends DefaultTask {
    * line naming the ref that resolved, the message of a run that measured nothing, and the note
    * about a file that could not be read are all outcomes a caller can only otherwise infer.
    *
-   * <p>The file {@link #getOutputFile()} names is rewritten here, and is deleted where this run
-   * measured nothing, so that it holds this run's report or no report at all. The newest report's
-   * modification time stands for when the execution data was recorded.
+   * <p>In a Git working tree, the file {@link #getOutputFile()} names holds this run's report or is
+   * deleted if the run measured nothing. Its modification time stands for when the execution
+   * data was recorded.
    */
   String describeRun() throws IOException {
-    return DiffCoverage.in(getGit().get().git())
+    Git git = getGit().get().git();
+    if (Git.findRepositoryRoot(git.repositoryRoot()) == null) {
+      return "Diff coverage skipped because no Git working tree was found.";
+    }
+    return DiffCoverage.in(git)
         .baseRef(getBaseRef().getOrNull())
         .sourceRoots(getSourceRoots().get())
         .reports(List.copyOf(getReportFiles().getFiles()))

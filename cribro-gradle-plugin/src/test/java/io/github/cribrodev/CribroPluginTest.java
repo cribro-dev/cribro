@@ -16,6 +16,7 @@
 package io.github.cribrodev;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -30,6 +31,7 @@ import org.gradle.api.Project;
 import org.gradle.api.tasks.SourceSet;
 import org.gradle.api.tasks.SourceSetContainer;
 import org.gradle.testfixtures.ProjectBuilder;
+import org.gradle.testing.jacoco.plugins.JacocoTaskExtension;
 import org.gradle.testing.jacoco.plugins.JacocoPlugin;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -134,6 +136,45 @@ class CribroPluginTest {
               .sorted()
               .collect(Collectors.toList());
       assertEquals(List.of("src/main/java", "src/main/kotlin"), searched);
+    }
+  }
+
+  @Nested
+  class TheTestInstrumentation {
+
+    /** Returns whether the JaCoCo agent instruments {@code test} once the build's scripts have run. */
+    private boolean jacocoInstrumentsTest(Project project) {
+      project.getPlugins().getPlugin(CribroPlugin.class).projectEvaluated();
+      return project
+          .getTasks()
+          .named("test", org.gradle.api.tasks.testing.Test.class)
+          .get()
+          .getExtensions()
+          .getByType(JacocoTaskExtension.class)
+          .isEnabled();
+    }
+
+    @Test
+    void aBuildWithNoGitDirectoryAboveItRunsTestWithoutJacoco() throws IOException {
+      Project project = javaProject("");
+
+      assertFalse(jacocoInstrumentsTest(project), "JaCoCo enabled on test");
+    }
+
+    @Test
+    void aBuildInAGitCheckoutRunsTestWithJacoco() throws IOException {
+      Files.createDirectory(directory.resolve(".git"));
+      Project project = javaProject("");
+
+      assertTrue(jacocoInstrumentsTest(project), "JaCoCo enabled on test");
+    }
+
+    @Test
+    void aBuildInALinkedWorktreeRunsTestWithJacoco() throws IOException {
+      Files.writeString(directory.resolve(".git"), "gitdir: /elsewhere/.git/worktrees/w\n");
+      Project project = javaProject("");
+
+      assertTrue(jacocoInstrumentsTest(project), "JaCoCo enabled on test");
     }
   }
 

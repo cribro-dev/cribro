@@ -147,6 +147,15 @@ class DiffCoverageTaskRunTest {
   }
 
   @Nested
+  class InASourceArchive {
+
+    @Test
+    void reportsWhyDiffCoverageWasSkipped() throws IOException {
+      assertEquals("Diff coverage skipped because no Git working tree was found.", task().describeRun());
+    }
+  }
+
+  @Nested
   class WithNoBaseRef {
 
     /** A repository with no commit resolves neither an upstream branch nor a default branch of origin. */
