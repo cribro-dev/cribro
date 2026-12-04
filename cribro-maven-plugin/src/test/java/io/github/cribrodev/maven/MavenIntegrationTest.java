@@ -27,7 +27,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.io.TempDir;
@@ -375,6 +377,22 @@ class MavenIntegrationTest {
         () -> assertFalse(Files.exists(xml), () -> xml + " after a run that skipped the tests"));
   }
 
+  /** lib-tests attaches JaCoCo through jacoco-maven-plugin, and app leaves the agent to cribro. */
+  @Test
+  void aBuildWithNoGitDirectoryKeepsOnlyTheAgentItAttachesItself() throws Exception {
+    Path root = multiModule("app");
+    deleteRecursively(root.resolve(".git"));
+
+    String test = maven(root, 0, extension(), "test");
+
+    assertFalse(test.contains("Diff coverage"), test);
+    Path cribroData = root.resolve("app/target/cribro/jacoco.exec");
+    Path ownData = root.resolve("lib-tests/target/jacoco.exec");
+    assertAll(
+        () -> assertFalse(Files.exists(cribroData), () -> cribroData + " in a build with no .git"),
+        () -> assertTrue(Files.exists(ownData), () -> ownData + " is missing"));
+  }
+
   /**
    * lib has no tests, so lib-tests mutates its changed line, and kills both mutants only with lib's
    * classes and the system property surefire sets.
@@ -612,6 +630,16 @@ class MavenIntegrationTest {
     assertTrue(
         output.indexOf(expected) < output.indexOf(later),
         () -> expected + "\nprinted after " + later + " in:\n" + output);
+  }
+
+  private static void deleteRecursively(Path directory) throws IOException {
+    try (Stream<Path> paths = Files.walk(directory)) {
+      for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) {
+        // Git writes its objects read-only, and Windows refuses to delete a read-only file.
+        path.toFile().setWritable(true);
+        Files.delete(path);
+      }
+    }
   }
 
   private static void write(Path file, String text) throws IOException {

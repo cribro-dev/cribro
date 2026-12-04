@@ -144,7 +144,7 @@ Pass a property with `-D`, or set it in `.mvn/maven.config` or in the `<properti
 | Property | Default | Effect |
 | --- | --- | --- |
 | `-Dcribro.diffBase=<ref>` | upstream, then `origin/HEAD`, `origin/main`, `origin/master` | The base of both reports |
-| `-Dcribro.diffCoverageEnabled=false` | on | Runs the tests without JaCoCo and skips the report |
+| `-Dcribro.diffCoverageEnabled=false` | on; off where no `.git` lies at or above the top-level project | Runs the tests without JaCoCo and skips the report |
 | `-Dcribro.diffCoverageShowAll` | off | Prints the whole coverage report to the console |
 | `-Dcribro.diffCoverageMaxFiles=<n>`, `-Dcribro.diffCoverageMaxLinesPerFile=<n>`, `-Dcribro.diffCoverageMaxLines=<n>` | `10`, `10`, `50` | How much of the coverage report the console shows |
 | `-Dcribro.pitestTargetTests=<globs>` | surefire's includes | Tests allowed to kill a mutant |

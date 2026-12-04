@@ -48,6 +48,9 @@ import org.jacoco.agent.AgentJar;
  * JaCoCo's own plugin sets, or none. Where the {@code argLine} already attaches a JaCoCo agent, as
  * a project using {@code jacoco-maven-plugin} does, cribro reads that agent's file rather than
  * attaching a second.
+ *
+ * <p>A build with no {@code .git} at or above its top directory, such as one from a source
+ * archive, has no diff to measure: cribro attaches nothing there and records no run.
  */
 @Named("cribro")
 @Singleton
@@ -76,7 +79,8 @@ public class CribroMojoListener implements MojoExecutionListener {
     MavenProject project = event.getProject();
     if (!isSurefireDefaultTest(execution)
         || !Ownership.acts(session)
-        || !CribroProperties.flag(session, project, "cribro.diffCoverageEnabled", true)) {
+        || !CribroProperties.flag(session, project, "cribro.diffCoverageEnabled", true)
+        || CribroState.of(session).git() == null) {
       return;
     }
     long start = System.currentTimeMillis();
