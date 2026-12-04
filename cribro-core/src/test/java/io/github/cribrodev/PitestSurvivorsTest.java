@@ -665,11 +665,57 @@ class PitestSurvivorsTest {
     assertEquals("a constructor", PitestSurvivors.readableMethod("<init>"));
   }
 
+  private static final String SCOPE =
+      "Mutation testing of changed lines against origin/master (abc), all tests\n";
+
+  /**
+   * Reads a run whose only source is com/x/A.java with the given text, and every line of which
+   * is a changed line with bytecode.
+   */
+  private PitestSurvivors runOn(String source, String... mutations) throws IOException {
+    Set<Integer> changed = new TreeSet<>();
+    for (int line = 1; line <= source.split("\n").length; line++) {
+      changed.add(line);
+    }
+    return runOn("A.java", changed, source, mutations);
+  }
+
+  /**
+   * Reads a run whose only source is the given file of package com.x, with the given text, whose
+   * changed lines with bytecode are the given ones.
+   */
+  private PitestSurvivors runOn(
+      String fileName, Set<Integer> changed, String source, String... mutations)
+      throws IOException {
+    return runOn(Map.of(fileName, source), Map.of(fileName, changed), mutations);
+  }
+
+  /**
+   * Reads a run whose sources are the given files of package com.x, each with its text, and whose
+   * changed lines with bytecode are the given ones of each file.
+   */
+  private PitestSurvivors runOn(
+      Map<String, String> sourceOf, Map<String, Set<Integer>> changedOf, String... mutations)
+      throws IOException {
+    Path sources = repository.resolve("src");
+    Files.createDirectories(sources.resolve("com/x"));
+    for (Map.Entry<String, String> file : sourceOf.entrySet()) {
+      Files.writeString(sources.resolve("com/x/" + file.getKey()), file.getValue());
+    }
+    Map<String, Set<Integer>> changed = new HashMap<>();
+    changedOf.forEach((fileName, lines) -> changed.put("com/x/" + fileName, lines));
+    return PitestSurvivors.read(
+        "against origin/master (abc), all tests",
+        mutantsFile(mutations).toFile(),
+        repository.toFile(),
+        List.of(sources.toFile()),
+        Map.of(),
+        changed,
+        changed);
+  }
+
   @Nested
   class TheEquivalentMarker {
-
-    private static final String SCOPE =
-        "Mutation testing of changed lines against origin/master (abc), all tests\n";
 
     /**
      * Returns the mutants.tsv line for a mutant of the given class of package {@code com.x}, in
@@ -686,52 +732,6 @@ class PitestSurvivorsTest {
         String description) {
       return status + "\tcom.x." + className + "\t" + method + "\t" + descriptor + "\tA.java\t"
           + line + "\torg.pitest.mutators." + mutator + "\t" + index + "\t" + description;
-    }
-
-    /**
-     * Reads a run whose only source is com/x/A.java with the given text, and every line of which
-     * is a changed line with bytecode.
-     */
-    private PitestSurvivors runOn(String source, String... mutations) throws IOException {
-      Set<Integer> changed = new TreeSet<>();
-      for (int line = 1; line <= source.split("\n").length; line++) {
-        changed.add(line);
-      }
-      return runOn("A.java", changed, source, mutations);
-    }
-
-    /**
-     * Reads a run whose only source is the given file of package com.x, with the given text, whose
-     * changed lines with bytecode are the given ones.
-     */
-    private PitestSurvivors runOn(
-        String fileName, Set<Integer> changed, String source, String... mutations)
-        throws IOException {
-      return runOn(Map.of(fileName, source), Map.of(fileName, changed), mutations);
-    }
-
-    /**
-     * Reads a run whose sources are the given files of package com.x, each with its text, and whose
-     * changed lines with bytecode are the given ones of each file.
-     */
-    private PitestSurvivors runOn(
-        Map<String, String> sourceOf, Map<String, Set<Integer>> changedOf, String... mutations)
-        throws IOException {
-      Path sources = repository.resolve("src");
-      Files.createDirectories(sources.resolve("com/x"));
-      for (Map.Entry<String, String> file : sourceOf.entrySet()) {
-        Files.writeString(sources.resolve("com/x/" + file.getKey()), file.getValue());
-      }
-      Map<String, Set<Integer>> changed = new HashMap<>();
-      changedOf.forEach((fileName, lines) -> changed.put("com/x/" + fileName, lines));
-      return PitestSurvivors.read(
-          "against origin/master (abc), all tests",
-          mutantsFile(mutations).toFile(),
-          repository.toFile(),
-          List.of(sources.toFile()),
-          Map.of(),
-          changed,
-          changed);
     }
 
     @Test
@@ -1219,6 +1219,148 @@ class PitestSurvivorsTest {
                   mutation("SURVIVED", "A", "A.java", 1, "MathMutator", 0, "replaced math"),
                   mutation("SURVIVED", "B", "B.java", 1, "MathMutator", 0, "replaced math"))
               .render(DiffCoverageReport.Limits.NONE, List.of()));
+    }
+  }
+
+  @Nested
+  class TheIgnoreMarker {
+
+    @Test
+    void onAMarkedLineEveryLiveMutantIsListedApart() throws IOException {
+      assertEquals(
+          SCOPE
+              + "  3 mutants on 2 of 2 changed lines: 0 killed, 2 survived, 1 not reached by any test;"
+              + " 2 of the live ones on lines marked diff-coverage: ignore\n"
+              + "  ordered by live mutants per file, then by line\n"
+              + "\n"
+              + "  src/com/x/A.java\n"
+              + "    2: y();\n"
+              + "        survived: removed call, in m [VoidMethodCallMutator]\n"
+              + "        reached by 1 test:\n"
+              + "          T.t1\n"
+              + "\n"
+              + "Live mutants on 1 line in 1 file."
+              + LIVE_FOOTER
+              + "\n\n"
+              + "Live mutants on lines marked diff-coverage: ignore:\n"
+              + "\n"
+              + "  src/com/x/A.java\n"
+              + "    1: x(); // diff-coverage: ignore -- debug output only\n"
+              + "        no test reaches it: replaced math, in m [MathMutator]\n"
+              + "        survived: removed call, in m [VoidMethodCallMutator]",
+          runOn(
+                  "x(); // diff-coverage: ignore -- debug output only\ny();\n",
+                  mutation("NO_COVERAGE", "A", "A.java", 1, "MathMutator", 0, "replaced math"),
+                  mutation(
+                      "SURVIVED", "A", "A.java", 1, "VoidMethodCallMutator", 0, "removed call",
+                      "T.t1"),
+                  mutation(
+                      "SURVIVED", "A", "A.java", 2, "VoidMethodCallMutator", 0, "removed call",
+                      "T.t1"))
+              .render(DiffCoverageReport.Limits.NONE, List.of()),
+          "the marker states that the behavior of its line needs no test, whether a test reaches"
+              + " the mutant or not; the survivor on the unmarked line stays live");
+    }
+
+    @Test
+    void anEquivalentMarkerOnAMarkedLineAcknowledgesTheMutantItNames() throws IOException {
+      assertEquals(
+          SCOPE
+              + "  2 mutants on 1 of 1 changed line: 0 killed, 0 survived, 2 not reached by any test;"
+              + " 1 of the live ones acknowledged as equivalent;"
+              + " 1 of the live ones on lines marked diff-coverage: ignore\n"
+              + "\n"
+              + "Live mutants acknowledged as equivalent:\n"
+              + "\n"
+              + "  src/com/x/A.java\n"
+              + "    1: x(); // diff-coverage: ignore -- debug output only\n"
+              + "        no test reaches it: replaced math, in m [MathMutator]\n"
+              + "          reason: why\n"
+              + "\n"
+              + "Live mutants on lines marked diff-coverage: ignore:\n"
+              + "\n"
+              + "  src/com/x/A.java\n"
+              + "    1: x(); // diff-coverage: ignore -- debug output only\n"
+              + "        no test reaches it: removed call, in m [VoidMethodCallMutator]",
+          runOn(
+                  "x(); // diff-coverage: ignore -- debug output only"
+                      + " // mutant: equivalent MathMutator -- why\n",
+                  mutation("NO_COVERAGE", "A", "A.java", 1, "MathMutator", 0, "replaced math"),
+                  mutation(
+                      "NO_COVERAGE", "A", "A.java", 1, "VoidMethodCallMutator", 0, "removed call"))
+              .render(DiffCoverageReport.Limits.NONE, List.of()));
+    }
+
+    @Test
+    void whereEveryMutantIsOnAMarkedLineTheReportAsksForNothing() throws IOException {
+      assertEquals(
+          SCOPE
+              + "  1 mutant on 1 of 1 changed line: 0 killed, 0 survived, 1 not reached by any test;"
+              + " 1 of the live ones on lines marked diff-coverage: ignore\n"
+              + "\n"
+              + "Live mutants on lines marked diff-coverage: ignore:\n"
+              + "\n"
+              + "  src/com/x/A.java\n"
+              + "    1: x(); /* diff-coverage: ignore -- debug output only */\n"
+              + "        no test reaches it: replaced math, in m [MathMutator]",
+          runOn(
+                  "x(); /* diff-coverage: ignore -- debug output only */\n",
+                  mutation("NO_COVERAGE", "A", "A.java", 1, "MathMutator", 0, "replaced math"))
+              .render(DiffCoverageReport.Limits.NONE, List.of()),
+          "a run whose only unreached mutants are on marked lines does not suggest that the tests"
+              + " failed under PIT");
+    }
+
+    @Test
+    void aRunWithAnUnreachedMutantOnAnUnmarkedLineStillSuggestsThatTheTestsFailed()
+        throws IOException {
+      assertEquals(
+          SCOPE
+              + "  2 mutants on 2 of 2 changed lines: 0 killed, 0 survived, 2 not reached by any"
+              + " test; 1 of the live ones on lines marked diff-coverage: ignore\n"
+              + "  ordered by live mutants per file, then by line\n"
+              + "\n"
+              + PitestSurvivors.NOTHING_REACHED
+              + "\n\n"
+              + "  src/com/x/A.java\n"
+              + "    2: y();\n"
+              + "        no test reaches it: replaced math, in m [MathMutator]\n"
+              + "\n"
+              + "Live mutants on 1 line in 1 file."
+              + LIVE_FOOTER
+              + "\n\n"
+              + "Live mutants on lines marked diff-coverage: ignore:\n"
+              + "\n"
+              + "  src/com/x/A.java\n"
+              + "    1: x(); // diff-coverage: ignore -- debug output only\n"
+              + "        no test reaches it: replaced math, in m [MathMutator]",
+          runOn(
+                  "x(); // diff-coverage: ignore -- debug output only\ny();\n",
+                  mutation("NO_COVERAGE", "A", "A.java", 1, "MathMutator", 0, "replaced math"),
+                  mutation("NO_COVERAGE", "A", "A.java", 2, "MathMutator", 0, "replaced math"))
+              .render(DiffCoverageReport.Limits.NONE, List.of()));
+    }
+
+    @Test
+    void anUnmarkedLineKeepsAMutantNoTestReachesInTheList() throws IOException {
+      assertEquals(
+          SCOPE
+              + "  1 mutant on 1 of 1 changed line: 0 killed, 0 survived, 1 not reached by any test\n"
+              + "  ordered by live mutants per file, then by line\n"
+              + "\n"
+              + PitestSurvivors.NOTHING_REACHED
+              + "\n\n"
+              + "  src/com/x/A.java\n"
+              + "    1: x(); // diff-coverage: ignored-until-1.2\n"
+              + "        no test reaches it: replaced math, in m [MathMutator]\n"
+              + "\n"
+              + "Live mutants on 1 line in 1 file."
+              + LIVE_FOOTER,
+          runOn(
+                  "x(); // diff-coverage: ignored-until-1.2\n",
+                  mutation("NO_COVERAGE", "A", "A.java", 1, "MathMutator", 0, "replaced math"))
+              .render(DiffCoverageReport.Limits.NONE, List.of()),
+          "the marker is a whole word, so a longer word that starts with it marks nothing");
     }
   }
 
