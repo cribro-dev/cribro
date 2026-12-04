@@ -40,6 +40,11 @@ final class DiffCoverageReport {
   private static final Pattern IGNORE_MARKER =
       Pattern.compile("(?://|/\\*|\\*)\\s*diff-coverage:\\s*ignore(?![\\w-])");
 
+  /** Returns whether a source line carries the {@link #IGNORE_MARKER ignore marker}. */
+  static boolean hasIgnoreMarker(String line) {
+    return IGNORE_MARKER.matcher(line).find();
+  }
+
   /** One changed line the run left uncovered, with the source text the report quotes for it. */
   static final class AffectedLine {
     private final int number;
@@ -297,7 +302,7 @@ final class DiffCoverageReport {
                 counters.coveredBranches,
                 counters.totalBranches,
                 quote(source));
-        if (IGNORE_MARKER.matcher(source).find()) {
+        if (hasIgnoreMarker(source)) {
           file.acknowledged.add(affected);
           continue;
         }

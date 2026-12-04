@@ -47,6 +47,10 @@ the list of work and stays in the counts, and the `Uncovered changed code` line 
 lines are acknowledged:
 `Uncovered changed code: 2 lines (1 not executed, 1 with an untaken branch), 1 of them acknowledged`.
 
+The mutation testing report takes every live mutant on such a line, whether it survived or no test reached it, out
+of the list of live mutants, lists it under `Live mutants on lines marked diff-coverage: ignore:`, and still counts it.
+A mutant that a `mutant: equivalent` marker names is listed under `Live mutants acknowledged as equivalent` instead.
+
 ### Unchanged code the change routes new inputs to
 
 A changed `case` label, a changed condition of an `if` or a loop, and a call on a changed line can send new inputs to

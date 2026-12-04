@@ -58,6 +58,11 @@ import java.util.stream.Collectors;
  * counted as it is and listed apart, with the reason, rather than among the live mutants. A marker
  * on a changed line that does not parse, or has an id that names no live mutant of the line, is
  * listed too.
+ *
+ * <p>A {@code diff-coverage: ignore} marker states that the behavior of its line needs no test, so a
+ * live mutant on a changed line with that marker, whether it survived or no test reached it, is
+ * counted as it is and listed apart, with the line that gives the reason, unless an equivalent
+ * marker names it.
  */
 public final class PitestSurvivors {
 
@@ -174,12 +179,20 @@ public final class PitestSurvivors {
     private final String text;
     private final List<Mutant> mutants;
     private final List<Mutant> acknowledged;
+    private final List<Mutant> ignored;
+    private final int unreachedOnMarkedLine;
     private final List<String> markerProblems;
     private final Map<String, NavigableSet<List<Integer>>> tests;
 
     /**
-     * @param source the line without its markers, as the lists of mutants quote it
+     * @param source the line without its {@code mutant: equivalent} markers, as the lists of
+     *     mutants quote it
      * @param text the line as written, as the list of markers to correct quotes it
+     * @param acknowledged the live mutants a {@code mutant: equivalent} marker names
+     * @param ignored the other live mutants, where the line carries a {@code diff-coverage: ignore}
+     *     marker
+     * @param unreachedOnMarkedLine the number of mutants no test reaches, where the line carries a
+     *     {@code diff-coverage: ignore} marker, and 0 elsewhere
      */
     Line(
         int number,
@@ -187,6 +200,8 @@ public final class PitestSurvivors {
         String text,
         List<Mutant> mutants,
         List<Mutant> acknowledged,
+        List<Mutant> ignored,
+        int unreachedOnMarkedLine,
         List<String> markerProblems,
         Map<String, NavigableSet<List<Integer>>> tests) {
       this.number = number;
@@ -194,6 +209,8 @@ public final class PitestSurvivors {
       this.text = text;
       this.mutants = mutants;
       this.acknowledged = acknowledged;
+      this.ignored = ignored;
+      this.unreachedOnMarkedLine = unreachedOnMarkedLine;
       this.markerProblems = markerProblems;
       this.tests = tests;
     }
@@ -217,6 +234,14 @@ public final class PitestSurvivors {
 
     List<Mutant> acknowledged() {
       return acknowledged;
+    }
+
+    List<Mutant> ignored() {
+      return ignored;
+    }
+
+    int unreachedOnMarkedLine() {
+      return unreachedOnMarkedLine;
     }
 
     List<String> markerProblems() {
@@ -262,8 +287,11 @@ public final class PitestSurvivors {
   private final int mutatedLines;
   private final int linesWithBytecode;
   private final int acknowledgedCount;
+  private final int ignoredCount;
+  private final int markedUnreachedCount;
   private final List<FileMutants> files;
   private final List<FileMutants> acknowledgedFiles;
+  private final List<FileMutants> ignoredFiles;
   private final List<FileMutants> markerProblemFiles;
 
   /**
@@ -271,10 +299,14 @@ public final class PitestSurvivors {
    * @param linesWithBytecode the number of changed lines with bytecode, or -1 where the run did not
    *     record them
    * @param files the files with live mutants no marker acknowledges, each with those lines alone
-   * @param acknowledgedFiles the files with live mutants a marker acknowledges, each with those
-   *     lines alone
+   * @param acknowledgedFiles the files with live mutants a {@code mutant: equivalent} marker
+   *     acknowledges, each with those lines alone
+   * @param ignoredFiles the files with live mutants a {@code diff-coverage: ignore} marker
+   *     acknowledges, each with those lines alone
    * @param markerProblemFiles the files with a marker that does not parse or has an id naming no
    *     live mutant of its line, each with those lines alone
+   * @param markedUnreachedCount the number of mutants no test reaches on a line with a {@code
+   *     diff-coverage: ignore} marker, those a {@code mutant: equivalent} marker names included
    */
   private PitestSurvivors(
       String scope,
@@ -285,20 +317,29 @@ public final class PitestSurvivors {
       int linesWithBytecode,
       List<FileMutants> files,
       List<FileMutants> acknowledgedFiles,
-      List<FileMutants> markerProblemFiles) {
+      List<FileMutants> ignoredFiles,
+      List<FileMutants> markerProblemFiles,
+      int markedUnreachedCount) {
     this.scope = scope;
     this.testOrder = testOrder;
     this.statusCounts = statusCounts;
     this.total = total;
     this.mutatedLines = mutatedLines;
     this.linesWithBytecode = linesWithBytecode;
+    this.markedUnreachedCount = markedUnreachedCount;
     this.files = files;
     this.acknowledgedFiles = acknowledgedFiles;
+    this.ignoredFiles = ignoredFiles;
     this.markerProblemFiles = markerProblemFiles;
     this.acknowledgedCount =
         acknowledgedFiles.stream()
             .flatMap(file -> file.lines().stream())
             .mapToInt(line -> line.acknowledged().size())
+            .sum();
+    this.ignoredCount =
+        ignoredFiles.stream()
+            .flatMap(file -> file.lines().stream())
+            .mapToInt(line -> line.ignored().size())
             .sum();
   }
 
@@ -315,8 +356,8 @@ public final class PitestSurvivors {
    *     SourceFileKey}, as the {@link ChangedLinesFile} of the run records them; a Kotlin file may
    *     lie in a directory that does not follow its package, so its key alone finds no file
    * @param changedLines the changed lines, keyed by {@link SourceFileKey}, as the {@link
-   *     ChangedLinesFile} of the run records them; a {@code mutant: equivalent} marker is read
-   *     only on these lines
+   *     ChangedLinesFile} of the run records them; a {@code mutant: equivalent} or {@code
+   *     diff-coverage: ignore} marker is read only on these lines
    * @param linesWithBytecode the changed lines with bytecode that hold code, as {@link
    *     CodeLines#holdsCode} decides, keyed by {@link SourceFileKey}, as the run records them in
    *     the file {@link ChangedLinesFile#WITH_BYTECODE} names, or null
@@ -369,7 +410,9 @@ public final class PitestSurvivors {
     SourceLines sourceLines = SourceLines.under(repository);
     List<FileMutants> files = new ArrayList<>();
     List<FileMutants> acknowledgedFiles = new ArrayList<>();
+    List<FileMutants> ignoredFiles = new ArrayList<>();
     List<FileMutants> markerProblemFiles = new ArrayList<>();
+    int markedUnreached = 0;
     for (Map.Entry<String, TreeMap<Integer, List<MutantsFile.Mutant>>> file : byFile.entrySet()) {
       String known = paths.get(file.getKey());
       File source =
@@ -395,15 +438,18 @@ public final class PitestSurvivors {
                 shortTestNames);
         if (read != null) {
           lines.add(read);
+          markedUnreached += read.unreachedOnMarkedLine();
         }
       }
       addLines(files, path, lines, line -> !line.mutants().isEmpty());
       addLines(acknowledgedFiles, path, lines, line -> !line.acknowledged().isEmpty());
+      addLines(ignoredFiles, path, lines, line -> !line.ignored().isEmpty());
       addLines(markerProblemFiles, path, lines, line -> !line.markerProblems().isEmpty());
     }
     Comparator<FileMutants> byPath = Comparator.comparing(FileMutants::path);
     files.sort(Comparator.comparingInt(FileMutants::mutantCount).reversed().thenComparing(byPath));
     acknowledgedFiles.sort(byPath);
+    ignoredFiles.sort(byPath);
     markerProblemFiles.sort(byPath);
     // A line most of the suite reaches is reached by tests unrelated to the change, so the tests
     // named for it are the ones that reach the most live mutants of the whole report.
@@ -431,7 +477,9 @@ public final class PitestSurvivors {
         linesWithBytecode == null ? -1 : withBytecode.size(),
         files,
         acknowledgedFiles,
-        markerProblemFiles);
+        ignoredFiles,
+        markerProblemFiles,
+        markedUnreached);
   }
 
   /**
@@ -451,9 +499,15 @@ public final class PitestSurvivors {
     ids.forEach((mutant, id) -> byId.put(id, mutant));
     List<Mutant> live = new ArrayList<>();
     List<Mutant> acknowledged = new ArrayList<>();
+    List<Mutant> ignored = new ArrayList<>();
+    boolean ignoreMarker = DiffCoverageReport.hasIgnoreMarker(markers.text());
+    int unreachedOnMarkedLine = 0;
     for (MutantsFile.Mutant mutant : mutants) {
       if (!isLive(mutant.status())) {
         continue;
+      }
+      if (ignoreMarker && mutant.status().equals("NO_COVERAGE")) {
+        unreachedOnMarkedLine++;
       }
       String id = ids.get(mutant);
       String reason = markers.reasons().get(id);
@@ -465,7 +519,13 @@ public final class PitestSurvivors {
               id,
               reason,
               tests(mutant, shortTestNames));
-      (reason == null ? live : acknowledged).add(row);
+      if (reason != null) {
+        acknowledged.add(row);
+      } else if (ignoreMarker) {
+        ignored.add(row);
+      } else {
+        live.add(row);
+      }
     }
     List<String> problems = new ArrayList<>(markers.problems());
     for (String id : markers.reasons().keySet()) {
@@ -494,7 +554,7 @@ public final class PitestSurvivors {
                                   + ")")
                       .collect(Collectors.joining(", ")));
     }
-    if (live.isEmpty() && acknowledged.isEmpty() && problems.isEmpty()) {
+    if (live.isEmpty() && acknowledged.isEmpty() && ignored.isEmpty() && problems.isEmpty()) {
       return null;
     }
     Map<String, NavigableSet<List<Integer>>> tests = new TreeMap<>();
@@ -507,7 +567,16 @@ public final class PitestSurvivors {
                       .computeIfAbsent(name, unused -> new TreeSet<>(INVOCATION_ORDER))
                       .addAll(invocations));
     }
-    return new Line(number, markers.code(), markers.text(), live, acknowledged, problems, tests);
+    return new Line(
+        number,
+        markers.code(),
+        markers.text(),
+        live,
+        acknowledged,
+        ignored,
+        unreachedOnMarkedLine,
+        problems,
+        tests);
   }
 
   /**
@@ -709,12 +778,18 @@ public final class PitestSurvivors {
             .append(acknowledgedCount)
             .append(" of the live ones acknowledged as equivalent");
       }
+      if (ignoredCount > 0) {
+        out.append("; ")
+            .append(ignoredCount)
+            .append(" of the live ones on lines marked diff-coverage: ignore");
+      }
     }
     int liveLines = files.stream().mapToInt(file -> file.lines().size()).sum();
     if (liveLines > 0) {
       out.append("\n  ordered by live mutants per file, then by line");
     }
-    if (total > 0 && statusCounts.getOrDefault("NO_COVERAGE", 0) == total) {
+    if (total > 0 && statusCounts.getOrDefault("NO_COVERAGE", 0) == total
+        && markedUnreachedCount < total) {
       out.append("\n\n").append(NOTHING_REACHED);
     }
     // The console limits hold for the whole report, so the sections spend one budget in turn.
@@ -744,6 +819,10 @@ public final class PitestSurvivors {
           limits.linesPerFile,
           budget,
           PitestSurvivors::appendAcknowledged);
+    }
+    if (!ignoredFiles.isEmpty()) {
+      out.append("\n\nLive mutants on lines marked diff-coverage: ignore:");
+      appendFiles(out, ignoredFiles, limits.linesPerFile, budget, PitestSurvivors::appendIgnored);
     }
     // The note explains a changed line with no mutant. Where the run did not record the lines with
     // bytecode, any changed line may lack one, so the note goes only with a report that already
@@ -860,6 +939,13 @@ public final class PitestSurvivors {
     for (Mutant mutant : line.acknowledged()) {
       appendMutant(out, mutant);
       out.append("\n          reason: ").append(mutant.reason());
+    }
+  }
+
+  private static void appendIgnored(StringBuilder out, Line line) {
+    out.append("\n    ").append(line.number()).append(": ").append(line.source());
+    for (Mutant mutant : line.ignored()) {
+      appendMutant(out, mutant);
     }
   }
 
