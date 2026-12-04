@@ -51,6 +51,18 @@ The mutation testing report takes every live mutant on such a line, whether it s
 of the list of live mutants, lists it under `Live mutants on lines marked diff-coverage: ignore:`, and still counts it.
 A mutant that a `mutant: equivalent` marker names is listed under `Live mutants acknowledged as equivalent` instead.
 
+A marked changed line that the run executed and took every branch of is listed under its own heading:
+
+`Covered changed lines marked "diff-coverage: ignore":`
+
+The line after the `Uncovered changed code` line counts such lines, also where the console limits cut the list:
+`Covered changed lines marked "diff-coverage: ignore": 1 line`.
+
+The list is not work to clear: it shows what this run covered, and a marker you keep is listed again on each run that
+covers its line while the line is still a changed line. Running a line does not check it. Remove a marker only once a
+test asserts what the line does and every CI job whose tests can reach the line covers it with every branch. A local run
+shows a job's coverage only where it runs the tests as that job does.
+
 ### Unchanged code the change routes new inputs to
 
 A changed `case` label, a changed condition of an `if` or a loop, and a call on a changed line can send new inputs to
