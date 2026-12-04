@@ -113,11 +113,8 @@ final class CoverageReport {
       return String.join("\n", notes);
     }
     addFailures(runs, projects);
+    // CribroMojoListener records a run only where a .git lies at or above the top directory.
     Git git = state.git();
-    if (git == null) {
-      notes.add("Diff coverage: " + session.getExecutionRootDirectory() + " is not in a git work tree.");
-      return String.join("\n", notes);
-    }
     // The top-level POM is where a build sets the base for every module; pitest-diff reads it there too.
     String base =
         CribroProperties.get(session, session.getTopLevelProject(), ChangedLines.BASE_PROPERTY);
