@@ -102,9 +102,10 @@ script on a one-class build with both Gradle 8.14.3 and its tests on JDK 11.
    `<project>` is that module's Gradle project path, such as `:app`, and act on the diff coverage report it prints.
    Once the changed lines are covered, run `./gradlew <project>:pitestDiff -Pcribro.pitestTargetTests=<test classes>`
    and act on the mutants it reports; `test` does not run it.
-   Mark an uncovered line that is unreachable or not worth a test with `// diff-coverage: ignore -- <reason>`, and a
-   mutant no caller can observe with `// mutant: equivalent <id> -- <reason>`, where `<id>` is the text in brackets
-   after the mutant in the `pitestDiff` report, such as `MathMutator#2`.
+   Mark an uncovered line that is unreachable or not worth a test with `// diff-coverage: ignore -- <reason>`; the
+   mutation report then lists that line's live mutants apart, so the line needs no mutant marker. Mark a mutant no
+   caller can observe with `// mutant: equivalent <id> -- <reason>`, where `<id>` is the text in brackets after the
+   mutant in the `pitestDiff` report, such as `MathMutator#2`.
    Before your first measurement in a task, run `./gradlew -q cribro`: it prints how to read both reports and how to
    write the markers.
    ```
@@ -316,9 +317,10 @@ Tried on Guava, whose tests live in `guava-tests` and test the code of `guava`, 
    Once the changed lines are covered, run
    `mvn -pl <module> -am test-compile cribro:pitest-diff -Dcribro.pitestTargetTests=<test classes>` and act on the
    mutants it reports; `test` does not run it.
-   Mark an uncovered line that is unreachable or not worth a test with `// diff-coverage: ignore -- <reason>`, and a
-   mutant no caller can observe with `// mutant: equivalent <id> -- <reason>`, where `<id>` is the text in brackets
-   after the mutant in the `cribro:pitest-diff` report, such as `MathMutator#2`.
+   Mark an uncovered line that is unreachable or not worth a test with `// diff-coverage: ignore -- <reason>`; the
+   mutation report then lists that line's live mutants apart, so the line needs no mutant marker. Mark a mutant no
+   caller can observe with `// mutant: equivalent <id> -- <reason>`, where `<id>` is the text in brackets after the
+   mutant in the `cribro:pitest-diff` report, such as `MathMutator#2`.
    Before your first measurement in a task, run `mvn -q cribro:guide`: it prints how to read both reports and how to
    write the markers.
    ```
