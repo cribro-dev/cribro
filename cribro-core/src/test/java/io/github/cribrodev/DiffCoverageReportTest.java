@@ -630,6 +630,160 @@ class DiffCoverageReportTest {
   }
 
   @Nested
+  class ListingACoveredMarkedLine {
+
+    @Test
+    void aCoveredLineCarryingTheMarkerIsListedUnderItsOwnHeading() throws IOException {
+      writeSource("Sample.java", "if (a) { " + IGNORE, "return 1;");
+      DiffCoverageReport result =
+          measure(List.of(changed(SAMPLE, 1, 2)), report(line(1, 4, 2, 0) + line(2, 4, 0, 0)));
+      assertLinesMatch(
+          List.of(
+              "Diff coverage " + SCOPE,
+              "",
+              "  1 changed file is fully covered (2 lines, 2 branches)",
+              "",
+              "  Covered changed lines marked \"diff-coverage: ignore\":",
+              "    " + SAMPLE,
+              "      1: if (a) { " + IGNORE,
+              "",
+              "Total: 2/2 changed lines executed, 2/2 branches covered.",
+              "Uncovered changed code: 0 lines",
+              "Covered changed lines marked \"diff-coverage: ignore\": 1 line"),
+          result.render(SCOPE, false, List.of(), Limits.NONE).lines().toList());
+    }
+
+    /**
+     * The acknowledged lines are printed first and spend the budget first, so a limit of one row
+     * keeps the acknowledged row and cuts the covered one.
+     */
+    @Test
+    void theAcknowledgedListComesFirstAndSpendsTheBudgetFirst() throws IOException {
+      writeSource("Sample.java", "a(); " + IGNORE, "b(); " + IGNORE);
+      DiffCoverageReport result =
+          measure(List.of(changed(SAMPLE, 1, 2)), report(line(1, 4, 0, 0) + line(2, 0, 0, 0)));
+      assertAll(
+          () ->
+              assertLinesMatch(
+                  List.of(
+                      ">> the header >>",
+                      "  Acknowledged uncovered changed code:",
+                      "    " + SAMPLE,
+                      "      2: not executed: b(); " + IGNORE,
+                      "",
+                      "  Covered changed lines marked \"diff-coverage: ignore\":",
+                      "    " + SAMPLE,
+                      "      1: a(); " + IGNORE,
+                      ">> the totals >>"),
+                  result.render(SCOPE, false, List.of(), Limits.NONE).lines().toList(),
+                  "unlimited"),
+          () ->
+              assertEquals(
+                  List.of("      2: not executed: b(); " + IGNORE),
+                  rows(result.render(SCOPE, false, List.of(), new Limits(4, 10, 1))),
+                  "rows under a limit of one"));
+    }
+
+    @Test
+    void theCoveredMarkedListPrintsOnlyTheRowsTheEarlierListsLeft() throws IOException {
+      writeSource("Sample.java", "a(); " + IGNORE, "b(); " + IGNORE, "c(); " + IGNORE);
+      DiffCoverageReport result =
+          measure(
+              List.of(changed(SAMPLE, 1, 2, 3)),
+              report(line(1, 0, 0, 0) + line(2, 4, 0, 0) + line(3, 4, 0, 0)));
+      assertEquals(
+          List.of(
+              "      1: not executed: a(); " + IGNORE,
+              "      2: b(); " + IGNORE,
+              "      1 more covered marked lines"),
+          rows(result.render(SCOPE, false, List.of(), new Limits(4, 10, 2))));
+    }
+
+    @Test
+    void theCoveredMarkedListStopsAtTheFileWhereTheEarlierListsLeaveNoRow() throws IOException {
+      writeSource("Sample.java", "a(); " + IGNORE, "b(); " + IGNORE);
+      writeSource("Other.java", "c(); " + IGNORE);
+      DiffCoverageReport result =
+          measureFiles(
+              List.of("Sample.java", "Other.java"),
+              List.of(new int[] {0, 0, 0, 4, 0, 0}, new int[] {4, 0, 0}));
+      assertLinesMatch(
+          List.of(
+              ">> the header >>",
+              "  Acknowledged uncovered changed code:",
+              "    " + SAMPLE,
+              "      1: not executed: a(); " + IGNORE,
+              "",
+              "  Covered changed lines marked \"diff-coverage: ignore\":",
+              "    " + SAMPLE,
+              "      2: b(); " + IGNORE,
+              "    2 files in total",
+              ">> the totals >>"),
+          result.render(SCOPE, false, List.of(), new Limits(4, 10, 2)).lines().toList());
+    }
+
+    @Test
+    void theCoveredMarkedListIsCutByThePerFileCap() throws IOException {
+      writeSource("Sample.java", "a(); " + IGNORE, "b(); " + IGNORE);
+      DiffCoverageReport result =
+          measure(List.of(changed(SAMPLE, 1, 2)), report(line(1, 4, 0, 0) + line(2, 4, 0, 0)));
+      String rendered = result.render(SCOPE, false, List.of(), new Limits(4, 1, 50));
+      assertAll(
+          () ->
+              assertEquals(
+                  List.of("      1: a(); " + IGNORE, "      1 more covered marked lines"),
+                  rows(rendered),
+                  "rows"),
+          () ->
+              assertEquals(
+                  "Covered changed lines marked \"diff-coverage: ignore\": 2 lines",
+                  onlyLineStartingWith(rendered, "Covered changed lines marked"),
+                  "closing count"));
+    }
+
+    /** A branch outcome nothing took is what the marker can be about, so it stays needed. */
+    @Test
+    void anExecutedLineWithAnUntakenBranchKeepsItsMarker() throws IOException {
+      writeSource("Sample.java", "if (a) { " + IGNORE);
+      DiffCoverageReport result = measure(List.of(changed(SAMPLE, 1)), report(line(1, 4, 1, 1)));
+      String rendered = result.render(SCOPE, false, List.of(), Limits.NONE);
+      assertAll(
+          () -> assertEquals(0, result.coveredMarkedLines(), "coveredMarkedLines"),
+          () -> assertEquals(1, result.acknowledgedLines(), "acknowledgedLines"),
+          () -> assertFalse(rendered.contains("Covered changed lines marked"), rendered));
+    }
+
+    @Test
+    void aCoveredLineWithoutTheMarkerIsNotListed() throws IOException {
+      writeSource("Sample.java", "return 1; // diff-coverage: ignore-until-1.2");
+      DiffCoverageReport result = measure(List.of(changed(SAMPLE, 1)), report(line(1, 4, 0, 0)));
+      String rendered = result.render(SCOPE, false, List.of(), Limits.NONE);
+      assertAll(
+          () -> assertEquals(0, result.coveredMarkedLines(), "coveredMarkedLines"),
+          () -> assertFalse(rendered.contains("Covered changed lines marked"), rendered));
+    }
+
+    /**
+     * The list comes after the work and the acknowledged lines, so a budget they spend leaves it
+     * out, and the closing count still names the lines.
+     */
+    @Test
+    void theCountOfCoveredMarkedLinesIsPrintedWhereTheBudgetLeavesNoRow() throws IOException {
+      writeSource("Sample.java", "a();", "b(); " + IGNORE);
+      DiffCoverageReport result =
+          measure(List.of(changed(SAMPLE, 1, 2)), report(line(1, 0, 0, 0) + line(2, 4, 0, 0)));
+      String rendered = result.render(SCOPE, false, List.of(), new Limits(4, 10, 1));
+      assertAll(
+          () -> assertEquals(List.of("      1: not executed: a();"), rows(rendered), "rows"),
+          () -> assertFalse(rendered.contains("  Covered changed lines marked"), rendered),
+          () ->
+              assertEquals(
+                  "Covered changed lines marked \"diff-coverage: ignore\": 1 line",
+                  onlyLineStartingWith(rendered, "Covered changed lines marked")));
+    }
+  }
+
+  @Nested
   class Rendering {
 
     @Test

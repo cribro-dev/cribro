@@ -19,6 +19,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -28,6 +29,15 @@ final class DiffCoverageReport {
 
   /** Characters of a source line the report quotes, past which the line is cut. */
   private static final int QUOTE_WIDTH = 100;
+
+  /**
+   * The label of the list of fully covered changed lines that carry the ignore marker, and of the
+   * line that counts them. It states what the run observed and leaves to the guides when to remove
+   * the marker: a run on another operating system can leave the line uncovered, and the marker also
+   * states that what the line does needs no test, which a run that executes the line does not check.
+   */
+  private static final String COVERED_MARKED =
+      "Covered changed lines marked \"diff-coverage: ignore\"";
 
   /**
    * The comment that takes a line out of the list of work, such as {@code // diff-coverage: ignore
@@ -45,7 +55,10 @@ final class DiffCoverageReport {
     return IGNORE_MARKER.matcher(line).find();
   }
 
-  /** One changed line the run left uncovered, with the source text the report quotes for it. */
+  /**
+   * One changed line the report lists, with the source text the report quotes for it: an uncovered
+   * line, or a fully covered line that carries the ignore marker.
+   */
   static final class AffectedLine {
     private final int number;
     private final boolean executed;
@@ -90,7 +103,8 @@ final class DiffCoverageReport {
         row.append(coveredBranches).append(" of ").append(totalBranches).append(" branches covered");
       }
       if (!source.isEmpty()) {
-        row.append(": ").append(source);
+        // A covered row has no counters to print, and its number is followed by the source alone.
+        row.append(executed && missedBranches() == 0 ? "" : ": ").append(source);
       }
       return row.toString();
     }
@@ -114,6 +128,12 @@ final class DiffCoverageReport {
 
     /** The uncovered lines a comment in the source acknowledges, in ascending order. */
     final List<AffectedLine> acknowledged = new ArrayList<>();
+
+    /**
+     * The lines the run fully covered that carry the {@link #IGNORE_MARKER ignore marker}, in
+     * ascending order.
+     */
+    final List<AffectedLine> coveredMarked = new ArrayList<>();
 
     int coveredBranches;
     int totalBranches;
@@ -261,7 +281,8 @@ final class DiffCoverageReport {
    *
    * @param changed the files in the order the lists that name nothing to do print them, which
    *     {@link ChangedLines#underSourceRoots} orders by path
-   * @param sources the working tree the uncovered lines are quoted from
+   * @param sources the working tree the listed lines are quoted from, and whose text decides which
+   *     lines carry the ignore marker
    */
   static DiffCoverageReport measure(
       List<ChangedFile> changed, JacocoLines lines, SourceLines sources) {
@@ -291,10 +312,12 @@ final class DiffCoverageReport {
         }
         file.coveredBranches += counters.coveredBranches;
         file.totalBranches += counters.totalBranches;
-        if (counters.isExecuted() && !counters.hasUntakenBranch()) {
+        String source = sources.get(path, number);
+        boolean marked = hasIgnoreMarker(source);
+        boolean fullyCovered = counters.isExecuted() && !counters.hasUntakenBranch();
+        if (fullyCovered && !marked) {
           continue;
         }
-        String source = sources.get(path, number);
         AffectedLine affected =
             new AffectedLine(
                 number,
@@ -302,7 +325,11 @@ final class DiffCoverageReport {
                 counters.coveredBranches,
                 counters.totalBranches,
                 quote(source));
-        if (hasIgnoreMarker(source)) {
+        if (fullyCovered) {
+          file.coveredMarked.add(affected);
+          continue;
+        }
+        if (marked) {
           file.acknowledged.add(affected);
           continue;
         }
@@ -398,6 +425,11 @@ final class DiffCoverageReport {
     return measured.stream().mapToInt(file -> file.acknowledged.size()).sum();
   }
 
+  /** Returns how many changed lines the run fully covered while they carry the ignore marker. */
+  int coveredMarkedLines() {
+    return measured.stream().mapToInt(file -> file.coveredMarked.size()).sum();
+  }
+
   /**
    * Returns the report as the text the task prints.
    *
@@ -444,7 +476,20 @@ final class DiffCoverageReport {
     Budget budget = new Budget(limits);
     appendOwing(out, owing, budget, limits.linesPerFile);
     appendFullyCovered(out);
-    appendAcknowledged(out, budget, limits.linesPerFile);
+    appendLines(
+        out,
+        "Acknowledged uncovered changed code:",
+        file -> file.acknowledged,
+        " more acknowledged lines",
+        budget,
+        limits.linesPerFile);
+    appendLines(
+        out,
+        COVERED_MARKED + ":",
+        file -> file.coveredMarked,
+        " more covered marked lines",
+        budget,
+        limits.linesPerFile);
     appendPaths(
         out,
         notInAnyReport,
@@ -481,6 +526,14 @@ final class DiffCoverageReport {
     }
     if (acknowledgedLines() > 0) {
       out.append(", ").append(acknowledgedLines()).append(" of them acknowledged");
+    }
+    // Counted apart from the list, which the budget may have cut, so that a reader of the console
+    // learns of the lines whatever the limits.
+    int coveredMarked = coveredMarkedLines();
+    if (coveredMarked > 0) {
+      out.append('\n').append(COVERED_MARKED).append(": ")
+          .append(coveredMarked)
+          .append(coveredMarked == 1 ? " line" : " lines");
     }
     return out.toString();
   }
@@ -545,22 +598,31 @@ final class DiffCoverageReport {
   }
 
   /**
-   * Appends the uncovered lines a comment in the source acknowledges, under their own heading.
+   * Appends the lines that {@code lines} selects, each carrying the {@link #IGNORE_MARKER ignore
+   * marker}, under {@code heading}. The lists printed before it spend the file and row budget first,
+   * and these lines get what remains.
    *
-   * <p>They are listed away from the work so that a reader looking for the next test skips them,
-   * and listed at all so that an acknowledgement can be reviewed rather than only counted. What
-   * the work list left of the budget is what they are listed with, and the count in the total
-   * reports them whether or not any row here does.
+   * <p>The uncovered ones are listed away from the work so that a reader looking for the next test
+   * skips them, and listed at all so that an acknowledgement can be reviewed rather than only
+   * counted. The fully covered ones carry a marker that hides no uncovered code in this run. The
+   * {@code Uncovered changed code} line counts the first kind, and the {@link #COVERED_MARKED} line
+   * after it counts the second, whether or not the budget lets any row of them print here.
    */
-  private void appendAcknowledged(StringBuilder out, Budget budget, int linesPerFile) {
+  private void appendLines(
+      StringBuilder out,
+      String heading,
+      Function<FileCoverage, List<AffectedLine>> lines,
+      String more,
+      Budget budget,
+      int linesPerFile) {
     List<FileCoverage> files =
         measured.stream()
-            .filter(file -> !file.acknowledged.isEmpty())
+            .filter(file -> !lines.apply(file).isEmpty())
             .collect(Collectors.toUnmodifiableList());
     if (files.isEmpty() || budget.isSpent()) {
       return;
     }
-    out.append("\n\n  Acknowledged uncovered changed code:");
+    out.append("\n\n  ").append(heading);
     int described = 0;
     for (FileCoverage file : files) {
       if (budget.isSpent()) {
@@ -568,11 +630,7 @@ final class DiffCoverageReport {
       }
       out.append("\n    ").append(file.path);
       budget.rows -=
-          appendRows(
-              out,
-              file.acknowledged,
-              Math.min(linesPerFile, budget.rows),
-              " more acknowledged lines");
+          appendRows(out, lines.apply(file), Math.min(linesPerFile, budget.rows), more);
       budget.files--;
       described++;
     }
