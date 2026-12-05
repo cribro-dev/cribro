@@ -63,7 +63,8 @@ public final class Git {
 
   /**
    * Runs git with the given environment variables and no others, whatever the native environment
-   * of this process holds.
+   * of this process holds. {@code GIT_DIFF_OPTS} is left out even where given, since it overrides
+   * the context width {@link ChangedLines#diffCommand} sets.
    */
   Git(File repositoryRoot, Map<String, String> environment) {
     this.repositoryRoot = repositoryRoot;
@@ -142,6 +143,7 @@ public final class Git {
       // absent (gradle/gradle#27346). A stale GIT_INDEX_FILE makes every tracked file untracked.
       builder.environment().clear();
       builder.environment().putAll(environment);
+      builder.environment().remove("GIT_DIFF_OPTS");
       Process process = builder.start();
       process.getOutputStream().close();
       // Both streams are drained at once: a child that fills one pipe while nobody reads it blocks.

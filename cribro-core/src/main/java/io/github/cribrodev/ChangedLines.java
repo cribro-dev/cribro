@@ -190,6 +190,27 @@ public final class ChangedLines {
    * and escapes the byte, as in {@code "b/src/caf\303\251.java"}. Such a {@code +++} line starts
    * with a quotation mark rather than with the prefix, so it is no file header, and every hunk of
    * that file leaves the report with nothing to show that it happened.
+   *
+   * <p>The remaining options pin what a user's or a repository's configuration would otherwise
+   * decide, so the diff is the one git computes from the file contents:
+   *
+   * <ul>
+   *   <li>{@code --no-ext-diff} turns off {@code diff.external}, {@code GIT_EXTERNAL_DIFF}, and the
+   *       {@code command} of a diff driver that {@code .gitattributes} assigns, each of which
+   *       prints text of its own in place of a unified diff;
+   *   <li>{@code --no-textconv} turns off a {@code textconv} filter, whose output has line numbers
+   *       of its own rather than those of the file;
+   *   <li>{@code --text} diffs a file that the {@code binary} or {@code -diff} attribute, or a
+   *       driver with {@code binary} set, marks as binary, which git otherwise reports with no
+   *       hunk;
+   *   <li>{@code --inter-hunk-context=0} keeps {@code diff.interHunkContext} from merging nearby
+   *       hunks, whose header range would then cover the unchanged lines between them;
+   *   <li>{@code --find-renames} keeps {@code diff.renames=false} from reporting a renamed file as
+   *       a new one, every line of which would count as changed.
+   * </ul>
+   *
+   * <p>{@code GIT_DIFF_OPTS} overrides {@code --unified=0}, and {@link Git} leaves it out of the
+   * environment of every command.
    */
   static List<String> diffCommand(String base) {
     List<String> command =
@@ -198,6 +219,11 @@ public final class ChangedLines {
                 "-c",
                 "core.quotePath=false",
                 "diff",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--text",
+                "--inter-hunk-context=0",
+                "--find-renames",
                 "--unified=0",
                 "--no-color",
                 "--src-prefix=a/",
