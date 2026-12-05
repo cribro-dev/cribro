@@ -209,6 +209,11 @@ public final class ChangedLines {
    *       a new one, every line of which would count as changed.
    * </ul>
    *
+   * <p>{@code --ignore-cr-at-eol} leaves a line out when a carriage return at its end is all that
+   * changed, so converting a file between CRLF and LF line endings changes none of its lines. A
+   * Java text block and a Kotlin raw string both read every line terminator as LF, so such a
+   * change alters no value.
+   *
    * <p>{@code GIT_DIFF_OPTS} overrides {@code --unified=0}, and {@link Git} leaves it out of the
    * environment of every command.
    */
@@ -224,6 +229,7 @@ public final class ChangedLines {
                 "--text",
                 "--inter-hunk-context=0",
                 "--find-renames",
+                "--ignore-cr-at-eol",
                 "--unified=0",
                 "--no-color",
                 "--src-prefix=a/",

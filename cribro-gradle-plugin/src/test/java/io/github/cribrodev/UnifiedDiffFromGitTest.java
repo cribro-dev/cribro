@@ -217,6 +217,15 @@ class UnifiedDiffFromGitTest {
     assertEquals(Map.of("a/C.java", lines(4)), parseDiff());
   }
 
+  @Test
+  void convertingLineEndingsFromCrlfToLfReportsOnlyTheLinesWhoseTextChanged() throws Exception {
+    write("a/B.java", "one\r\ntwo\r\nthree\r\n");
+    commitAll();
+    base = run("rev-parse", "HEAD").trim();
+    write("a/B.java", "one\nCHANGED\nthree\n");
+    assertEquals(Map.of("a/B.java", lines(2)), parseDiff());
+  }
+
   private Map<String, NavigableSet<Integer>> parseDiff() throws Exception {
     List<String> arguments = new ArrayList<>(ChangedLines.diffCommand(base));
     return UnifiedDiff.parse(run(arguments.toArray(new String[0])));
