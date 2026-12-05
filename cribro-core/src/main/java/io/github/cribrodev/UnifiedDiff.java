@@ -33,9 +33,9 @@ final class UnifiedDiff {
   /**
    * Returns the lines each file gained or had rewritten, keyed by repository-relative path.
    *
-   * <p>The diff has to be produced with {@code --unified=0} and the default {@code a/} and {@code
-   * b/} prefixes, which {@code diff.noprefix} and {@code diff.mnemonicPrefix} would otherwise
-   * change. A hunk that only deletes lines contributes none, since the deleted lines are in no file
+   * <p>The diff has to be produced with the arguments {@link ChangedLines#diffCommand} gives,
+   * which set {@code --unified=0} and the {@code a/} and {@code b/} prefixes and keep the
+   * configuration of the repository from changing either. A hunk that only deletes lines contributes none, since the deleted lines are in no file
    * a coverage report can mention.
    *
    * <p>A file header counts as one only in the header section git opens with {@code diff --git},

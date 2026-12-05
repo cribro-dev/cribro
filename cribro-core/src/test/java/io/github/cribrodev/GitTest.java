@@ -181,6 +181,21 @@ class GitTest {
   }
 
   @Test
+  void gitDiffOptsInTheEnvironmentDoesNotWidenTheChangedLines() throws Exception {
+    repositoryWithOneCommit();
+    Files.writeString(directory.resolve("Example.java"), "1\n2\n3\n4\n5\n6\n7\n");
+    commit("example");
+    Files.writeString(directory.resolve("Example.java"), "1\n2\n3\nFOUR\n5\n6\n7\n");
+    Map<String, String> environment = new HashMap<>(System.getenv());
+    environment.put("GIT_DIFF_OPTS", "-u3");
+
+    assertEquals(
+        Set.of(4),
+        new Git(directory.toFile(), environment).changedLines("master").lines().get("Example.java"),
+        "changed lines of Example.java with GIT_DIFF_OPTS=-u3");
+  }
+
+  @Test
   void aGitThatCannotStartFailsRatherThanReportingFailure() {
     Git git = new Git(directory.resolve("absent").toFile());
 

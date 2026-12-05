@@ -159,6 +159,73 @@ class UnifiedDiffFromGitTest {
     assertEquals(Map.of("a/B.java", lines(2)), parseDiff());
   }
 
+  @Test
+  void anExternalDiffToolDoesNotReplaceTheDiff() throws Exception {
+    run("config", "diff.external", "sh -c 'echo not a unified diff'");
+    write("a/B.java", "one\nCHANGED\nthree\n");
+    assertEquals(Map.of("a/B.java", lines(2)), parseDiff());
+  }
+
+  @Test
+  void aDiffDriverCommandFromGitattributesDoesNotReplaceTheDiff() throws Exception {
+    write(".gitattributes", "*.java diff=custom\n");
+    run("config", "diff.custom.command", "sh -c 'echo not a unified diff'");
+    write("a/B.java", "one\nCHANGED\nthree\n");
+    assertEquals(Map.of("a/B.java", lines(2)), parseDiff());
+  }
+
+  /** The filter prints the same line for every file, so a diff of its output has no hunk. */
+  @Test
+  void aTextconvFilterDoesNotReplaceTheFileContents() throws Exception {
+    write(".gitattributes", "*.java diff=custom\n");
+    run("config", "diff.custom.textconv", "sh -c 'echo same text for every file'");
+    write("a/B.java", "one\nCHANGED\nthree\n");
+    assertEquals(Map.of("a/B.java", lines(2)), parseDiff());
+  }
+
+  @Test
+  void aFileTheBinaryAttributeMarksIsStillDiffedAsText() throws Exception {
+    write(".gitattributes", "*.java binary\n");
+    write("a/B.java", "one\nCHANGED\nthree\n");
+    assertEquals(Map.of("a/B.java", lines(2)), parseDiff());
+  }
+
+  @Test
+  void aFileWhoseDiffDriverIsMarkedBinaryIsStillDiffedAsText() throws Exception {
+    write(".gitattributes", "*.java diff=custom\n");
+    run("config", "diff.custom.binary", "true");
+    write("a/B.java", "one\nCHANGED\nthree\n");
+    assertEquals(Map.of("a/B.java", lines(2)), parseDiff());
+  }
+
+  @Test
+  void interHunkContextDoesNotMergeTheLinesBetweenTwoChanges() throws Exception {
+    write("a/B.java", "1\n2\n3\n4\n5\n6\n7\n");
+    commitAll();
+    base = run("rev-parse", "HEAD").trim();
+    run("config", "diff.interHunkContext", "5");
+    write("a/B.java", "1\nTWO\n3\n4\n5\nSIX\n7\n");
+    assertEquals(Map.of("a/B.java", lines(2, 6)), parseDiff());
+  }
+
+  @Test
+  void aRenamedFileReportsOnlyItsChangedLinesWithRenameDetectionOff() throws Exception {
+    run("config", "diff.renames", "false");
+    Files.delete(repository.resolve("a/B.java"));
+    write("a/C.java", "one\ntwo\nthree\nFOUR\n");
+    commitAll();
+    assertEquals(Map.of("a/C.java", lines(4)), parseDiff());
+  }
+
+  @Test
+  void convertingLineEndingsFromCrlfToLfReportsOnlyTheLinesWhoseTextChanged() throws Exception {
+    write("a/B.java", "one\r\ntwo\r\nthree\r\n");
+    commitAll();
+    base = run("rev-parse", "HEAD").trim();
+    write("a/B.java", "one\nCHANGED\nthree\n");
+    assertEquals(Map.of("a/B.java", lines(2)), parseDiff());
+  }
+
   private Map<String, NavigableSet<Integer>> parseDiff() throws Exception {
     List<String> arguments = new ArrayList<>(ChangedLines.diffCommand(base));
     return UnifiedDiff.parse(run(arguments.toArray(new String[0])));
@@ -180,8 +247,8 @@ class UnifiedDiffFromGitTest {
     command.addAll(List.of(arguments));
     ProcessBuilder builder =
         new ProcessBuilder(command).directory(repository.toFile()).redirectErrorStream(true);
-    // The tests set diff.noprefix and diff.mnemonicPrefix on the repository on purpose, so the
-    // configuration of the machine running them must not decide anything else.
+    // The tests set diff options on the repository on purpose, so the configuration of the
+    // machine running them must not decide anything else.
     Map<String, String> environment = builder.environment();
     // A path git can read and will not find, rather than /dev/null, which names a file of its own
     // on Windows and would leave the configuration of the machine deciding what these tests see.
