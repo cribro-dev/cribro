@@ -28,6 +28,7 @@ import java.util.Set;
 import java.util.concurrent.Callable;
 import org.gradle.api.Plugin;
 import org.gradle.api.Project;
+import org.gradle.api.Task;
 import org.gradle.api.artifacts.Configuration;
 import org.gradle.api.artifacts.ModuleVersionIdentifier;
 import org.gradle.api.artifacts.ResolvableDependencies;
@@ -59,9 +60,11 @@ import org.gradle.util.GradleVersion;
  * project applies the java plugin.
  *
  * <p>{@link CribroSettingsPlugin} applies it, often from an init script to a build that knows
- * nothing about it, so it overrides the build's own JaCoCo settings for the {@code test} task: a
- * build that applies JaCoCo with the report switched off still gets the per-module XML report that
- * diff coverage reads.
+ * nothing about it, so when diff coverage is enabled it overrides the build's own JaCoCo settings
+ * for the {@code test} task: a build that applies JaCoCo with the report switched off still gets
+ * the per-module XML report that diff coverage reads. When diff coverage is disabled, on CI by
+ * default, outside a Git checkout, or via {@code -Pcribro.diffCoverageEnabled=false}, the plugin
+ * does not apply JaCoCo and leaves any existing JaCoCo configuration unchanged.
  */
 public abstract class CribroPlugin implements Plugin<Project> {
 
@@ -156,15 +159,22 @@ public abstract class CribroPlugin implements Plugin<Project> {
   private static Runnable configure(Project project) {
     ProviderFactory providers = project.getProviders();
     // -Pcribro.diffCoverageEnabled=false keeps the tasks and drops the instrumentation of `test`, which
-    // costs about 20% of its wall time, for a run that is not about coverage. A build with no .git at
-    // or above its root directory, such as one from a source archive, has no diff to measure.
+    // costs about 20% of its wall time, for a run that is not about coverage. On CI it defaults to
+    // false so CI matrix jobs do not pay JaCoCo overhead unless a job opts in with
+    // -Pcribro.diffCoverageEnabled=true. A build with no .git at or above its root directory, such
+    // as one from a source archive, has no diff to measure.
     boolean inWorkingTree = Git.findRepositoryRoot(project.getRootDir()) != null;
     boolean diffCoverageEnabled =
         inWorkingTree
             && providers
                 .gradleProperty("cribro.diffCoverageEnabled")
                 .map(it -> it.isEmpty() || Boolean.parseBoolean(it))
-                .getOrElse(true);
+                .orElse(
+                    providers.provider(
+                        () ->
+                            !CiEnvironment.isCi(
+                                name -> providers.environmentVariable(name).getOrNull())))
+                .get();
     Provider<String> diffBase = providers.gradleProperty("cribro.diffBase");
 
     String jacocoVersion = providers.gradleProperty("cribro.jacocoVersion").getOrNull();
@@ -216,15 +226,22 @@ public abstract class CribroPlugin implements Plugin<Project> {
                   task.getReportFiles()
                       .from(
                           providers.provider(
-                              () ->
-                                  project
-                                      .getTasks()
-                                      .named("jacocoTestReport", JacocoReport.class)
-                                      .get()
+                              () -> {
+                                Task jacocoReport =
+                                    project.getTasks().findByName("jacocoTestReport");
+                                if (jacocoReport instanceof JacocoReport) {
+                                  return ((JacocoReport) jacocoReport)
                                       .getReports()
                                       .getXml()
                                       .getOutputLocation()
-                                      .get()));
+                                      .get();
+                                }
+                                return project
+                                    .getLayout()
+                                    .getBuildDirectory()
+                                    .file("reports/jacoco/test/jacocoTestReport.xml")
+                                    .get();
+                              }));
                   task.getSourceRoots().set(mainSourceRoots);
                   // A filtered run leaves the rest of the change looking unexecuted, so the scope is
                   // printed beside the counts rather than left for the reader to remember.
@@ -250,6 +267,9 @@ public abstract class CribroPlugin implements Plugin<Project> {
 
     Runnable overrides =
         () -> {
+          if (!diffCoverageEnabled) {
+            return;
+          }
           // JaCoCo is applied only now, so that the build's own scripts show whether it uses it.
           boolean buildAppliesJacoco = project.getPluginManager().hasPlugin("jacoco");
           project.getPluginManager().apply(JacocoPlugin.class);
@@ -282,28 +302,21 @@ public abstract class CribroPlugin implements Plugin<Project> {
                 .matching(t -> !t.getName().equals(JavaPlugin.TEST_TASK_NAME))
                 .configureEach(
                     t -> t.getExtensions().getByType(JacocoTaskExtension.class).setEnabled(false));
-          } else if (!inWorkingTree) {
-            // The build's own coverage report still reads the execution data of `test`.
-            return;
           }
           TaskProvider<JacocoReport> jacocoTestReport =
               project.getTasks().named("jacocoTestReport", JacocoReport.class);
           testTask.configure(
               t -> {
-                t.getExtensions().getByType(JacocoTaskExtension.class).setEnabled(diffCoverageEnabled);
-                if (diffCoverageEnabled) {
-                  // Running the report as part of the test run keeps the XML in step with the
-                  // execution data, so diffCoverage cannot read line numbers from an earlier run.
-                  t.finalizedBy(jacocoTestReport);
-                }
+                t.getExtensions().getByType(JacocoTaskExtension.class).setEnabled(true);
+                // Running the report as part of the test run keeps the XML in step with the
+                // execution data, so diffCoverage cannot read line numbers from an earlier run.
+                t.finalizedBy(jacocoTestReport);
               });
           jacocoTestReport.configure(
               r -> {
-                r.setEnabled(diffCoverageEnabled);
+                r.setEnabled(true);
                 r.getReports().getXml().getRequired().set(true);
-                if (diffCoverageEnabled) {
-                  r.finalizedBy(diffCoverage);
-                }
+                r.finalizedBy(diffCoverage);
               });
         };
 

@@ -50,7 +50,9 @@ import org.jacoco.agent.AgentJar;
  * attaching a second.
  *
  * <p>A build with no {@code .git} at or above its top directory, such as one from a source
- * archive, has no diff to measure: cribro attaches nothing there and records no run.
+ * archive, has no diff to measure: cribro attaches nothing there and records no run. On CI, diff
+ * coverage defaults to disabled unless {@code cribro.diffCoverageEnabled=true} is set, so CI jobs
+ * do not pay JaCoCo overhead and any existing JaCoCo configuration stays unchanged.
  */
 @Named("cribro")
 @Singleton
@@ -79,7 +81,7 @@ public class CribroMojoListener implements MojoExecutionListener {
     MavenProject project = event.getProject();
     if (!isSurefireDefaultTest(execution)
         || !Ownership.acts(session)
-        || !CribroProperties.flag(session, project, "cribro.diffCoverageEnabled", true)
+        || !CribroProperties.diffCoverageEnabled(session, project)
         || CribroState.of(session).git() == null) {
       return;
     }

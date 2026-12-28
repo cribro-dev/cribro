@@ -20,6 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.github.cribrodev.CiEnvironment;
 import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -29,10 +30,13 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * Runs a real Maven on small projects in a git repository, with cribro loaded each way a build can
@@ -393,6 +397,108 @@ class MavenIntegrationTest {
         () -> assertTrue(Files.exists(ownData), () -> ownData + " is missing"));
   }
 
+  @Test
+  void ciDisablesDiffCoverageInstrumentationAndReportingByDefault() throws Exception {
+    Path project = singleModule();
+
+    String test = maven(project, 0, Map.of("CI", "true"), "test");
+
+    assertFalse(test.contains("Diff coverage"), test);
+    assertAll(
+        () ->
+            assertFalse(
+                Files.exists(project.resolve("target/cribro/jacoco.exec")),
+                "cribro jacoco.exec should not be written on CI"),
+        () ->
+            assertFalse(
+                Files.exists(project.resolve("target/cribro/jacoco.xml")),
+                "cribro jacoco.xml should not be written on CI"),
+        () ->
+            assertFalse(
+                Files.exists(project.resolve("target/cribro/diff-coverage.txt")),
+                "cribro diff-coverage.txt should not be written on CI"));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"false", "0"})
+  void inactiveCiValuesKeepDiffCoverageEnabledByDefault(String value) throws Exception {
+    Path project = singleModule();
+
+    String test = maven(project, 0, Map.of("CI", value), "test");
+
+    assertBefore(
+        test, "  src/main/java/org/apache/commons/lang3/ArrayUtils.java", "BUILD SUCCESS");
+  }
+
+  @Test
+  void explicitDiffCoverageEnabledOverridesCi() throws Exception {
+    Path project = singleModule();
+
+    String test = maven(project, 0, Map.of("CI", "true"), "test", "-Dcribro.diffCoverageEnabled=true");
+
+    assertBefore(
+        test, "  src/main/java/org/apache/commons/lang3/ArrayUtils.java", "BUILD SUCCESS");
+  }
+
+  @Test
+  void explicitDiffCoverageEnabledDoesNotOverrideMissingGitDirectory() throws Exception {
+    Path project = singleModule();
+    deleteRecursively(project.resolve(".git"));
+
+    String test = maven(project, 0, "test", "-Dcribro.diffCoverageEnabled=true");
+
+    assertFalse(test.contains("Diff coverage"), test);
+    assertFalse(
+        Files.exists(project.resolve("target/cribro/jacoco.exec")),
+        "cribro jacoco.exec should not be written without .git");
+  }
+
+  /**
+   * multiModule sets {@code cribro.diffBase} in its parent POM, and lib-tests attaches JaCoCo
+   * through jacoco-maven-plugin while app leaves instrumentation to cribro.
+   */
+  @Test
+  void diffBaseAloneStaysDisabledOnCiAndKeepsTheProjectsOwnJacoco() throws Exception {
+    Path root = multiModule("app");
+
+    String test = maven(root, 0, Map.of("CI", "true"), extension(), "test", "-Dcribro.diffBase=origin/main");
+
+    assertFalse(test.contains("Diff coverage"), test);
+    Path cribroData = root.resolve("app/target/cribro/jacoco.exec");
+    Path ownData = root.resolve("lib-tests/target/jacoco.exec");
+    assertAll(
+        () -> assertFalse(Files.exists(cribroData), () -> cribroData + " on CI"),
+        () -> assertTrue(Files.exists(ownData), () -> ownData + " is missing"));
+  }
+
+  @Test
+  void disablingDiffCoverageByPropertyKeepsTheProjectsOwnJacoco() throws Exception {
+    Path root = multiModule("app");
+
+    String test = maven(root, 0, extension(), "test", "-Dcribro.diffCoverageEnabled=false");
+
+    assertFalse(test.contains("Diff coverage"), test);
+    Path cribroData = root.resolve("app/target/cribro/jacoco.exec");
+    Path ownData = root.resolve("lib-tests/target/jacoco.exec");
+    assertAll(
+        () -> assertFalse(Files.exists(cribroData), () -> cribroData + " when disabled"),
+        () -> assertTrue(Files.exists(ownData), () -> ownData + " is missing"));
+  }
+
+  @Test
+  void pitRunsWhenExplicitlyInvokedOnCi() throws Exception {
+    Path project = singleModule();
+
+    String pit = maven(project, 0, Map.of("CI", "true"), "test-compile", "cribro:pitest-diff");
+
+    assertContains(
+        pit,
+        String.join(
+            "\n",
+            "    12: return x + 1;",
+            "        no test reaches it: Replaced integer addition with subtraction, in next"));
+  }
+
   /**
    * lib has no tests, so lib-tests mutates its changed line, and kills both mutants only with lib's
    * classes and the system property surefire sets.
@@ -564,8 +670,15 @@ class MavenIntegrationTest {
     run(project, 0, "git", "update-ref", "refs/remotes/origin/main", "HEAD");
   }
 
-  /** Runs Maven in the project and returns its output, after checking its exit code. */
+  /** Runs Maven in the project with CI variables cleared and returns its output. */
   private String maven(Path project, int exitCode, String... arguments)
+      throws IOException, InterruptedException {
+    return maven(project, exitCode, Map.of(), arguments);
+  }
+
+  /** Runs Maven in the project with the given CI environment overrides and returns its output. */
+  private String maven(
+      Path project, int exitCode, Map<String, String> extraEnvironment, String... arguments)
       throws IOException, InterruptedException {
     Path settings = directory.resolve("settings.xml");
     if (!Files.exists(settings)) {
@@ -597,10 +710,19 @@ class MavenIntegrationTest {
             settings.toString(),
             "-Dmaven.repo.local=" + System.getProperty("cribro.it.localRepository")));
     command.addAll(Arrays.asList(arguments));
-    return run(project, exitCode, command.toArray(new String[0]));
+    return run(project, exitCode, extraEnvironment, command.toArray(new String[0]));
   }
 
   private String run(Path workingDirectory, int exitCode, String... command)
+      throws IOException, InterruptedException {
+    return run(workingDirectory, exitCode, Map.of(), command);
+  }
+
+  private String run(
+      Path workingDirectory,
+      int exitCode,
+      Map<String, String> extraEnvironment,
+      String... command)
       throws IOException, InterruptedException {
     Path log = Files.createTempFile(directory, "out", ".log");
     ProcessBuilder builder =
@@ -608,9 +730,16 @@ class MavenIntegrationTest {
             .directory(workingDirectory.toFile())
             .redirectErrorStream(true)
             .redirectOutput(log.toFile());
-    builder.environment().put("JAVA_HOME", System.getProperty("java.home"));
-    builder.environment().remove("MAVEN_OPTS");
-    builder.environment().remove("MAVEN_ARGS");
+    Map<String, String> environment = builder.environment();
+    environment.put("JAVA_HOME", System.getProperty("java.home"));
+    environment.remove("MAVEN_OPTS");
+    environment.remove("MAVEN_ARGS");
+    environment
+        .keySet()
+        .removeIf(
+            key ->
+                CiEnvironment.VARIABLES.stream().anyMatch(variable -> variable.equalsIgnoreCase(key)));
+    environment.putAll(extraEnvironment);
     Process process = builder.start();
     process.getOutputStream().close();
     int actual = process.waitFor();

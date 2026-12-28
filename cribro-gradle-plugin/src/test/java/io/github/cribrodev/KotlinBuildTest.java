@@ -147,6 +147,7 @@ class KotlinBuildTest {
         GradleRunner.create()
             .withProjectDir(build.toFile())
             .withPluginClasspath()
+            .withEnvironment(TestEnvironment.withoutCi())
             .withArguments("--quiet", "test", "pitestDiff", "-Pcribro.diffBase=HEAD~1")
             .build();
 
@@ -180,6 +181,7 @@ class KotlinBuildTest {
         GradleRunner.create()
             .withProjectDir(build.toFile())
             .withPluginClasspath()
+            .withEnvironment(TestEnvironment.withoutCi())
             .withArguments("--quiet", "test", "pitestDiff", "-Pcribro.diffBase=HEAD~1")
             .build();
 

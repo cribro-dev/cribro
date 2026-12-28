@@ -74,6 +74,21 @@ tasks.test {
     // The init script tests run a build with the jar and the init script laid out as dist leaves them.
     val distDirectory = files(dist)
     jvmArgumentProviders.add(objects.newInstance<DistArgument>().apply { this.dist.from(distDirectory) })
+    // ProjectBuilder tests run in the test JVM, so host CI variables must not flip the default of
+    // cribro.diffCoverageEnabled when verifying local behavior.
+    for (variable in listOf(
+        "CI",
+        "GITHUB_ACTIONS",
+        "GITLAB_CI",
+        "JENKINS_URL",
+        "TF_BUILD",
+        "CIRCLECI",
+        "BUILDKITE",
+        "TEAMCITY_VERSION",
+        "BITBUCKET_BUILD_NUMBER",
+    )) {
+        environment(variable, "")
+    }
 }
 
 /** Passes the dist directory to the tests, keyed by its contents rather than by where the checkout lies. */

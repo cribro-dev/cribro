@@ -164,7 +164,7 @@ Pass a property with `-D`, or set it in `.mvn/maven.config` or in the `<properti
 | Property | Default | Effect |
 | --- | --- | --- |
 | `-Dcribro.diffBase=<ref>` | upstream, then `origin/HEAD`, `origin/main`, `origin/master` | The base of both reports |
-| `-Dcribro.diffCoverageEnabled=false` | on; off where no `.git` lies at or above the top-level project | Runs the tests without JaCoCo and skips the report |
+| `-Dcribro.diffCoverageEnabled=<true\|false>` | on locally; off on CI or where no `.git` lies at or above the top-level project | Controls JaCoCo instrumentation of `test` and the diff coverage report; set `true` to opt in on CI or `false` to skip locally |
 | `-Dcribro.diffCoverageShowAll` | off | Prints the whole coverage report to the console |
 | `-Dcribro.diffCoverageMaxFiles=<n>`, `-Dcribro.diffCoverageMaxLinesPerFile=<n>`, `-Dcribro.diffCoverageMaxLines=<n>` | `10`, `10`, `50` | How much of the coverage report the console shows |
 | `-Dcribro.pitestTargetTests=<globs>` | surefire's includes | Tests allowed to kill a mutant |
@@ -177,6 +177,12 @@ Pass a property with `-D`, or set it in `.mvn/maven.config` or in the `<properti
 | `-Dcribro.pitestJunit5PluginVersion=<v>` | `{{pitestJunit5PluginVersion}}` | Version of PIT's JUnit Platform plugin, added where the tests run on the JUnit Platform |
 | `-Dcribro.pitestPlugins=<coordinates>` | none | Further PIT plugins on PIT's classpath, comma-separated, such as `com.arcmutate:pitest-kotlin-plugin:1.5.2` |
 | `-Dcribro.jacocoVersion=<v>` | `{{jacocoVersion}}` | JaCoCo agent version for the test JVM, where the build attaches none of its own |
+
+`cribro.diffCoverageEnabled` defaults to off when any of `CI`, `GITHUB_ACTIONS`, `GITLAB_CI`, `JENKINS_URL`, `TF_BUILD`,
+`CIRCLECI`, `BUILDKITE`, `TEAMCITY_VERSION`, or `BITBUCKET_BUILD_NUMBER` is set to a value other than empty, `false`, or
+`0`. Setting `cribro.diffBase` does not enable diff coverage on CI; pass `-Dcribro.diffCoverageEnabled=true` to run it
+there. When diff coverage is disabled, cribro leaves surefire and any existing JaCoCo configuration unchanged.
+`cribro:pitest-diff` runs whenever invoked, on CI as well.
 
 The tests PIT runs need JDK 11 or later.
 

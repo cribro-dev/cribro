@@ -24,6 +24,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import org.gradle.testkit.runner.GradleRunner;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -228,6 +229,15 @@ class PitestDiffMainClassesTest {
     String output = pitestDiff().build().getOutput();
     assertContains(output, SURVIVOR);
     assertContains(output, ": 2 killed, ");
+  }
+
+  @Test
+  void pitestDiffRunsWhenExplicitlyInvokedOnCi() throws Exception {
+    writeBuild("id 'java-library'", "");
+
+    String output =
+        pitestDiff().withEnvironment(TestEnvironment.with(Map.of("CI", "true"))).build().getOutput();
+    assertContains(output, SURVIVOR);
   }
 
   @Test

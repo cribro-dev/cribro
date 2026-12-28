@@ -147,7 +147,7 @@ stacked change, pass the parent branch: `-Pcribro.diffBase=<parent>`.
 | Property | Default | Effect |
 | --- | --- | --- |
 | `-Pcribro.diffBase=<ref>` | upstream, then `origin/HEAD`, `origin/main`, `origin/master` | The base of both reports |
-| `-Pcribro.diffCoverageEnabled=false` | on; off where no `.git` lies at or above the root project | Runs `test` without JaCoCo and skips the report |
+| `-Pcribro.diffCoverageEnabled=<true\|false>` | on locally; off on CI or where no `.git` lies at or above the root project | Controls JaCoCo instrumentation of `test` and the diff coverage report; set `true` to opt in on CI or `false` to skip locally |
 | `-Pcribro.diffCoverageShowAll` | off | Prints the whole coverage report to the console |
 | `-Pcribro.diffCoverageMaxFiles=<n>`, `-Pcribro.diffCoverageMaxLinesPerFile=<n>`, `-Pcribro.diffCoverageMaxLines=<n>` | `10`, `10`, `50` | How much of the coverage report the console shows |
 | `-Pcribro.pitestTargetTests=<globs>` | every test (`~.*`) | Tests allowed to kill a mutant |
@@ -159,6 +159,12 @@ stacked change, pass the parent branch: `-Pcribro.diffBase=<parent>`.
 | `-Pcribro.pitestVersion=<v>` | `{{pitestVersion}}` | PIT version |
 | `-Pcribro.pitestPlugins=<coordinates>` | none | Further PIT plugins on PIT's classpath, comma-separated, such as `com.arcmutate:pitest-kotlin-plugin:1.5.2` |
 | `-Pcribro.jacocoVersion=<v>` | the build's, else `{{jacocoVersion}}` | JaCoCo version for the test JVM |
+
+`cribro.diffCoverageEnabled` defaults to off when any of `CI`, `GITHUB_ACTIONS`, `GITLAB_CI`, `JENKINS_URL`, `TF_BUILD`,
+`CIRCLECI`, `BUILDKITE`, `TEAMCITY_VERSION`, or `BITBUCKET_BUILD_NUMBER` is set to a value other than empty, `false`, or
+`0`. Setting `cribro.diffBase` does not enable diff coverage on CI; pass `-Pcribro.diffCoverageEnabled=true` to run it
+there. When diff coverage is disabled, cribro does not apply `jacoco` and leaves any existing JaCoCo configuration
+unchanged. `pitestDiff` runs whenever invoked, on CI as well.
 
 The tests PIT runs need JDK 11 or later.
 

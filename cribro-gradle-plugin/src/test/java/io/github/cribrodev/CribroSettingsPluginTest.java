@@ -16,7 +16,10 @@
 package io.github.cribrodev;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.IOException;
@@ -24,10 +27,14 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import org.gradle.testkit.runner.BuildResult;
 import org.gradle.testkit.runner.GradleRunner;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * A build gets cribro once, from the settings plugin or from the init script, and the {@code
@@ -80,7 +87,15 @@ class CribroSettingsPluginTest {
     return runner(initScript, tasks).build();
   }
 
+  private BuildResult run(Path initScript, Map<String, String> environment, String... tasks) {
+    return runner(initScript, environment, tasks).build();
+  }
+
   private GradleRunner runner(Path initScript, String... tasks) {
+    return runner(initScript, Map.of(), tasks);
+  }
+
+  private GradleRunner runner(Path initScript, Map<String, String> environment, String... tasks) {
     List<String> arguments = new ArrayList<>();
     if (initScript != null) {
       arguments.add("--init-script");
@@ -91,6 +106,7 @@ class CribroSettingsPluginTest {
     return GradleRunner.create()
         .withProjectDir(build.toFile())
         .withPluginClasspath()
+        .withEnvironment(TestEnvironment.with(environment))
         .withArguments(arguments);
   }
 
@@ -437,8 +453,10 @@ class CribroSettingsPluginTest {
 
     assertEquals(
         List.of(
+            "jacoco plugin applied: true",
             "jacoco on test: true",
             "test finalized by: [:lib:jacocoTestReport]",
+            "jacocoTestReport enabled: true",
             "jacocoTestReport finalized by: [:lib:diffCoverage]"),
         result.getOutput().lines().toList());
   }
@@ -463,8 +481,10 @@ class CribroSettingsPluginTest {
 
     assertEquals(
         List.of(
+            "jacoco plugin applied: true",
             "jacoco on test: true",
             "test finalized by: [:app:jacocoTestReport]",
+            "jacocoTestReport enabled: true",
             "jacocoTestReport finalized by: [:app:diffCoverage]"),
         result.getOutput().lines().toList());
   }
@@ -485,8 +505,10 @@ class CribroSettingsPluginTest {
 
     assertEquals(
         List.of(
+            "jacoco plugin applied: true",
             "jacoco on test: true",
             "test finalized by: [:app:jacocoTestReport]",
+            "jacocoTestReport enabled: true",
             "jacocoTestReport finalized by: [:app:diffCoverage]"),
         result.getOutput().lines().toList());
   }
@@ -501,8 +523,10 @@ class CribroSettingsPluginTest {
 
     assertEquals(
         List.of(
+            "jacoco plugin applied: false",
             "jacoco on test: false",
             "test finalized by: []",
+            "jacocoTestReport enabled: false",
             "jacocoTestReport finalized by: []"),
         result.getOutput().lines().toList());
   }
@@ -525,25 +549,227 @@ class CribroSettingsPluginTest {
 
     assertEquals(
         List.of(
+            "jacoco plugin applied: true",
             "jacoco on test: true",
             "test finalized by: []",
+            "jacocoTestReport enabled: true",
             "jacocoTestReport finalized by: []"),
         result.getOutput().lines().toList());
   }
 
+  @ParameterizedTest
+  @CsvSource({"CI,true", "GITHUB_ACTIONS,true", "JENKINS_URL,https://ci.example/"})
+  void ciDisablesDiffCoverageByDefault(String variable, String value) throws IOException {
+    Files.createDirectory(build.resolve(".git"));
+    writeBuild("  id 'io.github.cribro-dev.cribro'\n");
+    Files.writeString(
+        build.resolve("app/build.gradle"), "plugins { id 'java' }\n" + PRINT_COVERAGE_WIRING, UTF_8);
+
+    BuildResult result = run(null, Map.of(variable, value), ":app:printCoverageWiring");
+
+    assertEquals(
+        List.of(
+            "jacoco plugin applied: false",
+            "jacoco on test: false",
+            "test finalized by: []",
+            "jacocoTestReport enabled: false",
+            "jacocoTestReport finalized by: []"),
+        result.getOutput().lines().toList());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"", "false", "0"})
+  void inactiveCiValuesKeepDiffCoverageEnabledByDefault(String value) throws IOException {
+    Files.createDirectory(build.resolve(".git"));
+    writeBuild("  id 'io.github.cribro-dev.cribro'\n");
+    Files.writeString(
+        build.resolve("app/build.gradle"), "plugins { id 'java' }\n" + PRINT_COVERAGE_WIRING, UTF_8);
+
+    BuildResult result = run(null, Map.of("CI", value), ":app:printCoverageWiring");
+
+    assertEquals(
+        List.of(
+            "jacoco plugin applied: true",
+            "jacoco on test: true",
+            "test finalized by: [:app:jacocoTestReport]",
+            "jacocoTestReport enabled: true",
+            "jacocoTestReport finalized by: [:app:diffCoverage]"),
+        result.getOutput().lines().toList());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"-Pcribro.diffCoverageEnabled=true", "-Pcribro.diffCoverageEnabled"})
+  void explicitDiffCoverageEnabledOverridesCi(String propertyArgument) throws IOException {
+    Files.createDirectory(build.resolve(".git"));
+    writeBuild("  id 'io.github.cribro-dev.cribro'\n");
+    Files.writeString(
+        build.resolve("app/build.gradle"), "plugins { id 'java' }\n" + PRINT_COVERAGE_WIRING, UTF_8);
+
+    BuildResult result =
+        run(null, Map.of("CI", "true"), propertyArgument, ":app:printCoverageWiring");
+
+    assertEquals(
+        List.of(
+            "jacoco plugin applied: true",
+            "jacoco on test: true",
+            "test finalized by: [:app:jacocoTestReport]",
+            "jacocoTestReport enabled: true",
+            "jacocoTestReport finalized by: [:app:diffCoverage]"),
+        result.getOutput().lines().toList());
+  }
+
+  @Test
+  void diffBaseAloneDoesNotEnableDiffCoverageOnCi() throws IOException {
+    Files.createDirectory(build.resolve(".git"));
+    writeBuild("  id 'io.github.cribro-dev.cribro'\n");
+    Files.writeString(build.resolve("gradle.properties"), "cribro.diffBase=origin/main\n", UTF_8);
+    Files.writeString(
+        build.resolve("app/build.gradle"), "plugins { id 'java' }\n" + PRINT_COVERAGE_WIRING, UTF_8);
+
+    BuildResult result =
+        run(null, Map.of("CI", "true"), "-Pcribro.diffBase=HEAD~1", ":app:printCoverageWiring");
+
+    assertEquals(
+        List.of(
+            "jacoco plugin applied: false",
+            "jacoco on test: false",
+            "test finalized by: []",
+            "jacocoTestReport enabled: false",
+            "jacocoTestReport finalized by: []"),
+        result.getOutput().lines().toList());
+  }
+
+  @Test
+  void aProjectWithItsOwnJacocoKeepsItWhenDisabledOnCi() throws IOException {
+    Files.createDirectory(build.resolve(".git"));
+    writeBuild("  id 'io.github.cribro-dev.cribro'\n");
+    Files.writeString(
+        build.resolve("app/build.gradle"),
+        """
+        plugins {
+          id 'java'
+          id 'jacoco'
+        }
+        test { finalizedBy jacocoTestReport }
+        """
+            + PRINT_COVERAGE_WIRING,
+        UTF_8);
+
+    BuildResult result = run(null, Map.of("CI", "true"), ":app:printCoverageWiring");
+
+    assertEquals(
+        List.of(
+            "jacoco plugin applied: true",
+            "jacoco on test: true",
+            "test finalized by: [:app:jacocoTestReport]",
+            "jacocoTestReport enabled: true",
+            "jacocoTestReport finalized by: []"),
+        result.getOutput().lines().toList());
+  }
+
+  @Test
+  void aProjectWithItsOwnJacocoKeepsItWhenDisabledByProperty() throws IOException {
+    Files.createDirectory(build.resolve(".git"));
+    writeBuild("  id 'io.github.cribro-dev.cribro'\n");
+    Files.writeString(
+        build.resolve("app/build.gradle"),
+        """
+        plugins {
+          id 'java'
+          id 'jacoco'
+        }
+        """
+            + PRINT_COVERAGE_WIRING,
+        UTF_8);
+
+    BuildResult result =
+        run(null, "-Pcribro.diffCoverageEnabled=false", ":app:printCoverageWiring");
+
+    assertEquals(
+        List.of(
+            "jacoco plugin applied: true",
+            "jacoco on test: true",
+            "test finalized by: []",
+            "jacocoTestReport enabled: true",
+            "jacocoTestReport finalized by: []"),
+        result.getOutput().lines().toList());
+  }
+
+  @Test
+  void tasksRemainRegisteredWhenDiffCoverageIsDisabledOnCi() throws IOException {
+    Files.createDirectory(build.resolve(".git"));
+    writeBuild("  id 'io.github.cribro-dev.cribro'\n");
+
+    assertProjectTasks(
+        run(
+            null,
+            Map.of("CI", "true"),
+            "--dry-run",
+            ":app:changedLines",
+            ":app:diffCoverage",
+            ":app:pitestDiff"));
+  }
+
+  @Test
+  void configurationCacheTracksCiEnvironmentChanges() throws IOException {
+    Files.createDirectory(build.resolve(".git"));
+    writeBuild("  id 'io.github.cribro-dev.cribro'\n");
+    Files.writeString(
+        build.resolve("app/build.gradle"), "plugins { id 'java' }\n" + PRINT_COVERAGE_WIRING, UTF_8);
+
+    GradleRunner localRunner =
+        GradleRunner.create()
+            .withProjectDir(build.toFile())
+            .withPluginClasspath()
+            .withEnvironment(TestEnvironment.withoutCi())
+            .withArguments("--configuration-cache", ":app:printCoverageWiring");
+    GradleRunner ciRunner =
+        GradleRunner.create()
+            .withProjectDir(build.toFile())
+            .withPluginClasspath()
+            .withEnvironment(TestEnvironment.with(Map.of("CI", "true")))
+            .withArguments("--configuration-cache", ":app:printCoverageWiring");
+
+    BuildResult localStored = localRunner.build();
+    BuildResult localReused = localRunner.build();
+    BuildResult ciStored = ciRunner.build();
+    BuildResult ciReused = ciRunner.build();
+    BuildResult localAgain = localRunner.build();
+
+    assertAll(
+        () -> assertTrue(localStored.getOutput().contains("jacoco on test: true"), localStored.getOutput()),
+        () -> assertTrue(localReused.getOutput().contains("Reusing configuration cache."), localReused.getOutput()),
+        () -> assertTrue(localReused.getOutput().contains("jacoco on test: true"), localReused.getOutput()),
+        () -> assertFalse(ciStored.getOutput().contains("Reusing configuration cache."), ciStored.getOutput()),
+        () -> assertTrue(ciStored.getOutput().contains("jacoco on test: false"), ciStored.getOutput()),
+        () -> assertTrue(ciReused.getOutput().contains("Reusing configuration cache."), ciReused.getOutput()),
+        () -> assertTrue(ciReused.getOutput().contains("jacoco on test: false"), ciReused.getOutput()),
+        () -> assertFalse(localAgain.getOutput().contains("Reusing configuration cache."), localAgain.getOutput()),
+        () -> assertTrue(localAgain.getOutput().contains("jacoco on test: true"), localAgain.getOutput()));
+  }
+
   /**
-   * Registers {@code printCoverageWiring}, which prints whether JaCoCo instruments {@code test} and
+   * Registers {@code printCoverageWiring}, which prints whether the JaCoCo plugin is applied,
+   * whether JaCoCo instruments {@code test}, whether {@code jacocoTestReport} is enabled, and
    * which tasks finalize {@code test} and {@code jacocoTestReport}.
    */
   private static final String PRINT_COVERAGE_WIRING =
       """
       tasks.register('printCoverageWiring') {
+        def jacocoApplied = plugins.hasPlugin('jacoco')
+        def test = tasks.test
+        def jacocoExt = test.extensions.findByName('jacoco')
+        def jacocoEnabled = jacocoExt != null && jacocoExt.enabled
+        def testFinalizers = test.finalizedBy.getDependencies(test)*.path
+        def report = tasks.findByName('jacocoTestReport')
+        def reportEnabled = report != null && report.enabled
+        def reportFinalizers = report != null ? report.finalizedBy.getDependencies(report)*.path : []
         doLast {
-          def test = tasks.test
-          def report = tasks.jacocoTestReport
-          println "jacoco on test: ${test.jacoco.enabled}"
-          println "test finalized by: ${test.finalizedBy.getDependencies(test)*.path}"
-          println "jacocoTestReport finalized by: ${report.finalizedBy.getDependencies(report)*.path}"
+          println "jacoco plugin applied: ${jacocoApplied}"
+          println "jacoco on test: ${jacocoEnabled}"
+          println "test finalized by: ${testFinalizers}"
+          println "jacocoTestReport enabled: ${reportEnabled}"
+          println "jacocoTestReport finalized by: ${reportFinalizers}"
         }
       }
       """;
