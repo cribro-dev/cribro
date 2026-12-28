@@ -96,7 +96,11 @@ PIT changes one instruction at a time on the changed lines and runs the tests ag
 survives marks a changed line whose behavior no test asserts. For each live mutant, decide which case it is:
 
 - the tests miss behavior the change defines: add or strengthen a test next to the tests the report names for that line;
-- no caller can observe the difference: the mutant is equivalent, so mark it on its line and say so in the pull request;
+- no caller can observe the difference, making the mutant's change in the source would simplify it, and the code serves
+  no other purpose, such as speed, a deliberate guard, or releasing a resource: simplify the source that way, such as by
+  removing a condition that the mutant replaces with `true` and that is always true there;
+- no caller can observe the difference, but the previous case does not apply: the mutant is equivalent, so mark it on
+  its line and say so in the pull request; if the code serves such a purpose, the marker's reason names it;
 - you cannot tell: report it as unresolved.
 
 The report ends each mutant with its id in brackets, such as `[RemoveConditionalMutator_EQUAL_ELSE#2]`: the PIT mutator,
