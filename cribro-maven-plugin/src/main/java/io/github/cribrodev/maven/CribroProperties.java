@@ -15,6 +15,9 @@
  */
 package io.github.cribrodev.maven;
 
+import io.github.cribrodev.CiEnvironment;
+import java.util.Properties;
+import java.util.function.Function;
 import org.apache.maven.execution.MavenSession;
 import org.apache.maven.project.MavenProject;
 
@@ -56,5 +59,39 @@ final class CribroProperties {
       return defaultValue;
     }
     return value.isEmpty() || Boolean.parseBoolean(value);
+  }
+
+  /**
+   * Returns whether diff coverage is enabled for {@code project}: the explicit {@code
+   * cribro.diffCoverageEnabled} property when set, otherwise {@code false} on CI and {@code true}
+   * locally.
+   */
+  static boolean diffCoverageEnabled(MavenSession session, MavenProject project) {
+    String value = get(session, project, "cribro.diffCoverageEnabled");
+    if (value != null) {
+      return value.isEmpty() || Boolean.parseBoolean(value);
+    }
+    return !isCi(session);
+  }
+
+  static boolean isCi(MavenSession session) {
+    return CiEnvironment.isCi(environment(session));
+  }
+
+  /**
+   * Returns a lookup for the session's environment variables: Maven's {@code env.*} system
+   * properties where the session carries them (which {@code mvn} and {@code mvnd} populate per
+   * session), and {@link System#getenv(String)} otherwise.
+   */
+  static Function<String, String> environment(MavenSession session) {
+    Properties system = session != null ? session.getSystemProperties() : null;
+    if (system != null) {
+      for (String key : system.stringPropertyNames()) {
+        if (key.startsWith("env.")) {
+          return name -> system.getProperty("env." + name);
+        }
+      }
+    }
+    return System::getenv;
   }
 }

@@ -145,13 +145,14 @@ class CribroPluginTest {
     /** Returns whether the JaCoCo agent instruments {@code test} once the build's scripts have run. */
     private boolean jacocoInstrumentsTest(Project project) {
       project.getPlugins().getPlugin(CribroPlugin.class).projectEvaluated();
-      return project
-          .getTasks()
-          .named("test", org.gradle.api.tasks.testing.Test.class)
-          .get()
-          .getExtensions()
-          .getByType(JacocoTaskExtension.class)
-          .isEnabled();
+      JacocoTaskExtension extension =
+          project
+              .getTasks()
+              .named("test", org.gradle.api.tasks.testing.Test.class)
+              .get()
+              .getExtensions()
+              .findByType(JacocoTaskExtension.class);
+      return extension != null && extension.isEnabled();
     }
 
     @Test
@@ -159,6 +160,15 @@ class CribroPluginTest {
       Project project = javaProject("");
 
       assertFalse(jacocoInstrumentsTest(project), "JaCoCo enabled on test");
+      assertFalse(project.getPluginManager().hasPlugin("jacoco"), "jacoco plugin applied");
+    }
+
+    @Test
+    void explicitDiffCoverageEnabledDoesNotOverrideMissingGitDirectory() throws IOException {
+      Project project = javaProject("cribro.diffCoverageEnabled=true\n");
+
+      assertFalse(jacocoInstrumentsTest(project), "JaCoCo enabled on test");
+      assertFalse(project.getPluginManager().hasPlugin("jacoco"), "jacoco plugin applied");
     }
 
     @Test

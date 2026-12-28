@@ -21,6 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Map;
 import org.gradle.testkit.runner.BuildResult;
 import org.gradle.testkit.runner.GradleRunner;
 import org.junit.jupiter.api.Test;
@@ -47,6 +48,7 @@ class OlderGradleTest {
   void aBuildThatNamesNoJacocoVersionGetsCribros() throws IOException {
     String output =
         run(
+            Map.of(),
             """
             plugins { id 'java' }
             tasks.register('noop')
@@ -60,6 +62,7 @@ class OlderGradleTest {
   void aJacocoVersionTheBuildNamesIsKept() throws IOException {
     String output =
         run(
+            Map.of(),
             """
             plugins { id 'java'; id 'jacoco' }
             jacoco { toolVersion = '0.8.12' }
@@ -73,8 +76,23 @@ class OlderGradleTest {
         "a version the build names is kept, though it is older than cribro's and the bundled one");
   }
 
+  @Test
+  void aBuildWithItsOwnJacocoKeepsGradlesBundledVersionOnCi() throws IOException {
+    String output =
+        run(
+            Map.of("CI", "true"),
+            """
+            plugins { id 'java'; id 'jacoco' }
+            tasks.register('noop')
+            gradle.projectsEvaluated { println "toolVersion=${jacoco.toolVersion}" }
+            """);
+
+    assertEquals("toolVersion=0.8.14", output);
+  }
+
   /** Runs {@code noop} on {@link #GRADLE_VERSION} with cribro applied, and returns the output. */
-  private String run(String buildScript) throws IOException {
+  private String run(Map<String, String> environment, String buildScript) throws IOException {
+    Files.createDirectory(build.resolve(".git"));
     Files.writeString(
         build.resolve("settings.gradle"),
         "plugins { id '" + CribroSettingsPlugin.ID + "' }\nrootProject.name = 'demo'\n",
@@ -85,6 +103,7 @@ class OlderGradleTest {
             .withGradleVersion(GRADLE_VERSION)
             .withProjectDir(build.toFile())
             .withPluginClasspath()
+            .withEnvironment(TestEnvironment.with(environment))
             .withArguments("--quiet", "noop")
             .build();
     return result.getOutput().strip();

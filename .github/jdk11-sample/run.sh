@@ -24,7 +24,7 @@ git -c user.name=ci -c user.email=ci@localhost commit -q -m change
 
 "$gradle" --version
 "$gradle" --no-daemon --init-script "$dist/cribro.init.gradle" --quiet \
-  test pitestDiff -Pcribro.diffBase=HEAD~1 | tee output.txt
+  test pitestDiff -Pcribro.diffBase=HEAD~1 -Pcribro.diffCoverageEnabled=true | tee output.txt
 
 status=0
 for expected in \

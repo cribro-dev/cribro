@@ -33,7 +33,9 @@ plugin that will run, so it matches its version.
 The usual sequence:
 
 1. After changing `src/main` and its tests, run the `test` command the guide prints. It ends with the changed lines no
-   test executed; write a test for each, or justify leaving it untested.
+   test executed; write a test for each, or justify leaving it untested. In an environment that sets CI variables such
+   as `CI=true`, diff coverage defaults to off, so pass `-Pcribro.diffCoverageEnabled=true` (Gradle) or
+   `-Dcribro.diffCoverageEnabled=true` (Maven) to enable it.
 2. Once the changed lines are covered, run the `pitestDiff` command the guide prints, with
    `-Pcribro.pitestTargetTests=<test classes>`. Each surviving mutant is a changed line whose behavior no test asserts.
 

@@ -256,16 +256,25 @@ plugin or through the init script, cribro works with Isolated Projects, tried on
 Projects fails the `cribro` task where a subproject has the same group and name as the root project. For every project
 with the `java` plugin, it:
 
-- applies `jacoco`, enables it on the `test` task, and has `test` finalized by `jacocoTestReport` with the XML report,
-  then by `diffCoverage`. These override the build's own settings after its scripts run, so a build that disables
-  JaCoCo still gets the report. A setting made in an `afterEvaluate` action, or in a `gradle.afterProject` action
-  registered after cribro, runs after the overrides and wins. Where the build does not apply `jacoco` itself, the
-  other `Test` tasks run without it;
-- replaces the JaCoCo version only where it is Gradle's bundled default and older than 0.8.16;
+- when diff coverage is enabled (on by default in a local Git checkout; off on CI or outside a Git checkout), applies
+  `jacoco`, enables it on the `test` task, and has `test` finalized by `jacocoTestReport` with the XML report, then by
+  `diffCoverage`. These override the build's own settings after its scripts run, so a build that disables JaCoCo still
+  gets the report. A setting made in an `afterEvaluate` action, or in a `gradle.afterProject` action registered after
+  cribro, runs after the overrides and wins. Where the build does not apply `jacoco` itself, the other `Test` tasks run
+  without it. When diff coverage is disabled (on CI, outside a Git checkout, or with
+  `-Pcribro.diffCoverageEnabled=false`), cribro does not apply `jacoco` and leaves any existing JaCoCo configuration
+  unchanged;
+- when diff coverage is enabled, replaces the JaCoCo version only where it is Gradle's bundled default and older than
+  0.8.16;
 - registers `changedLines` and `pitestDiff`, and a `cribroPitest` configuration with `pitest-command-line`, plus
   `pitest-junit5-plugin` when `test` uses the JUnit Platform, plus `junit-platform-launcher` when the tests do not
   bring one;
 - runs PIT in a separate JVM from the `test` task's launcher, with its JVM arguments and system properties.
+
+Diff coverage defaults to off on CI, detected when any of `CI`, `GITHUB_ACTIONS`, `GITLAB_CI`, `JENKINS_URL`,
+`TF_BUILD`, `CIRCLECI`, `BUILDKITE`, `TEAMCITY_VERSION`, or `BITBUCKET_BUILD_NUMBER` is set to a value other than
+empty, `false`, or `0`. Setting `cribro.diffBase` does not enable it on CI; pass `-Pcribro.diffCoverageEnabled=true`
+to opt in on a CI job. `pitestDiff` runs whenever invoked, on CI as well.
 
 ## Maven
 
@@ -394,11 +403,17 @@ the Gradle ones with `-D` in place of `-P`.
 
 Loaded as an extension, cribro:
 
-- adds a JaCoCo agent to the `argLine` of surefire's `default-test` execution just before it runs, whatever the POM
-  sets there. Where the `argLine` already attaches a JaCoCo agent, as `jacoco-maven-plugin`'s `prepare-agent` does,
-  cribro reads that agent's file instead;
+- when diff coverage is enabled (on by default in a local Git checkout; off on CI or outside a Git checkout), adds a
+  JaCoCo agent to the `argLine` of surefire's `default-test` execution just before it runs, whatever the POM sets
+  there. Where the `argLine` already attaches a JaCoCo agent, as `jacoco-maven-plugin`'s `prepare-agent` does, cribro
+  reads that agent's file instead. When diff coverage is disabled (on CI, outside a Git checkout, or with
+  `-Dcribro.diffCoverageEnabled=false`), cribro leaves surefire and any existing JaCoCo configuration unchanged;
 - writes `target/cribro/jacoco.xml` and `target/cribro/diff-coverage.txt` in each module the change reached;
 - declares `cribro-maven-plugin` in every module that does not declare it, so that the `cribro:` prefix resolves.
+
+Diff coverage defaults to off on CI, detected from the same environment variables as in Gradle. Setting
+`cribro.diffBase` does not enable it on CI; pass `-Dcribro.diffCoverageEnabled=true` to opt in on a CI job.
+`cribro:pitest-diff` runs whenever invoked, on CI as well.
 
 `cribro:pitest-diff` runs PIT in a separate JVM, with the classpath, JVM, `argLine`, system properties, environment
 variables, working directory, groups, includes, and excludes of surefire's `default-test` execution.
