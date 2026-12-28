@@ -49,9 +49,13 @@ class PitestSurvivorsTest {
           + "For each live mutant, decide which case it is:\n"
           + "  - the tests miss behavior the change defines: add or strengthen a test,"
           + " next to the tests named for its line\n"
-          + "  - no caller can observe the difference, so the mutant is equivalent:"
-          + " add // mutant: equivalent <id> -- <reason> to its line, where <id> is the text in"
-          + " brackets after the mutant, and say so in the pull request\n"
+          + "  - no caller can observe the difference, making the mutant's change in the source would"
+          + " simplify it, and the code serves no other purpose, such as speed, a deliberate guard, or"
+          + " releasing a resource: simplify the source that way\n"
+          + "  - no caller can observe the difference, but the previous case does not apply, so the"
+          + " mutant is equivalent: add // mutant: equivalent <id> -- <reason> to its line, where"
+          + " <id> is the text in brackets after the mutant, and say so in the pull request; if the"
+          + " code serves such a purpose, the reason names it\n"
           + "  - you cannot tell: report it as unresolved";
 
   @TempDir Path repository;

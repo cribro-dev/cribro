@@ -103,9 +103,12 @@ script on a one-class build with both Gradle 8.14.3 and its tests on JDK 11.
    Once the changed lines are covered, run `./gradlew <project>:pitestDiff -Pcribro.pitestTargetTests=<test classes>`
    and act on the mutants it reports; `test` does not run it.
    Mark an uncovered line that is unreachable or not worth a test with `// diff-coverage: ignore -- <reason>`; the
-   mutation report then lists that line's live mutants apart, so the line needs no mutant marker. Mark a mutant no
+   mutation report then lists that line's live mutants apart, so the line needs no mutant marker. Where no caller can
+   observe a mutant and making its change in the source would simplify it, simplify the source that way, unless the
+   code serves another purpose, such as speed, a deliberate guard, or releasing a resource. Mark any other mutant no
    caller can observe with `// mutant: equivalent <id> -- <reason>`, where `<id>` is the text in brackets after the
-   mutant in the `pitestDiff` report, such as `MathMutator#2`.
+   mutant in the `pitestDiff` report, such as `MathMutator#2`; if the code serves such a purpose, the reason
+   names it.
    Before your first measurement in a task, run `./gradlew -q cribro`: it prints how to read both reports and how to
    write the markers.
    ```
@@ -327,9 +330,12 @@ Tried on Guava, whose tests live in `guava-tests` and test the code of `guava`, 
    `mvn -pl <module> -am test-compile cribro:pitest-diff -Dcribro.pitestTargetTests=<test classes>` and act on the
    mutants it reports; `test` does not run it.
    Mark an uncovered line that is unreachable or not worth a test with `// diff-coverage: ignore -- <reason>`; the
-   mutation report then lists that line's live mutants apart, so the line needs no mutant marker. Mark a mutant no
+   mutation report then lists that line's live mutants apart, so the line needs no mutant marker. Where no caller can
+   observe a mutant and making its change in the source would simplify it, simplify the source that way, unless the
+   code serves another purpose, such as speed, a deliberate guard, or releasing a resource. Mark any other mutant no
    caller can observe with `// mutant: equivalent <id> -- <reason>`, where `<id>` is the text in brackets after the
-   mutant in the `cribro:pitest-diff` report, such as `MathMutator#2`.
+   mutant in the `cribro:pitest-diff` report, such as `MathMutator#2`; if the code serves such a purpose, the reason
+   names it.
    Before your first measurement in a task, run `mvn -q cribro:guide`: it prints how to read both reports and how to
    write the markers.
    ```
